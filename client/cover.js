@@ -52,7 +52,8 @@ export async function extractAutoCover(file) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
 
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
+  const loadingTask = pdfjsLib.getDocument({ data: bytes });
+  const pdf = await loadingTask.promise;
   try {
     const page = await pdf.getPage(1);
     const baseViewport = page.getViewport({ scale: 1 });
@@ -67,6 +68,7 @@ export async function extractAutoCover(file) {
     await page.render({ canvas: renderCanvas, viewport }).promise;
     return await fitSourceToA4(renderCanvas, renderCanvas.width, renderCanvas.height);
   } finally {
-    await pdf.destroy();
+    await pdf.cleanup?.();
+    await loadingTask.destroy?.();
   }
 }
