@@ -1,41 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { fields, isFieldHiddenForKind, kinds } from '../shared/catalog.js';
+import { extractAutoCover, fitA4Cover } from './cover.js';
 import './admin.css';
 
 const normalize = value => String(value ?? '').toLocaleLowerCase('az').normalize('NFD')
   .replace(/\p{M}/gu, '').replace(/ə/g, 'e').replace(/ı/g, 'i').trim();
 
-const COVER_WIDTH = 420;
-const COVER_HEIGHT = 594;
 const coverUrl = item => '/api/cover/' + encodeURIComponent(item.id) + (item.coverVersion ? '?v=' + item.coverVersion : '');
-
-async function fitA4Cover(file) {
-  const bitmap = await createImageBitmap(file);
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = COVER_WIDTH;
-    canvas.height = COVER_HEIGHT;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#f8f6ef';
-    ctx.fillRect(0, 0, COVER_WIDTH, COVER_HEIGHT);
-    const scale = Math.max(COVER_WIDTH / bitmap.width, COVER_HEIGHT / bitmap.height);
-    const drawW = bitmap.width * scale;
-    const drawH = bitmap.height * scale;
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(bitmap, (COVER_WIDTH - drawW) / 2, (COVER_HEIGHT - drawH) / 2, drawW, drawH);
-    const blob = await new Promise(resolve => {
-      canvas.toBlob(b => {
-        if (b) return resolve(b);
-        canvas.toBlob(resolve, 'image/jpeg', 0.88);
-      }, 'image/webp', 0.88);
-    });
-    if (!blob) throw new Error('Üz qabığı şəkli emal edilə bilmədi.');
-    return new File([blob], blob.type === 'image/jpeg' ? 'cover.jpg' : 'cover.webp', { type: blob.type });
-  } finally {
-    bitmap.close();
-  }
-}
 
 async function api(url, options) {
   const response = await fetch(url, options);
@@ -64,8 +35,11 @@ export function Admin() {
   const [institutionText, setInstitutionText] = useState('');
   const [instMenuOpen, setInstMenuOpen] = useState(false);
   const [docType, setDocType] = useState(kinds[0]);
+  const [autoCover, setAutoCover] = useState(true);
   const [coverFile, setCoverFile] = useState(null);
   const [coverPreview, setCoverPreview] = useState('');
+  const [coverSource, setCoverSource] = useState('');
+  const [coverBusy, setCoverBusy] = useState(false);
   const [removeCover, setRemoveCover] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
   const [editingUser, setEditingUser] = useState(null);
@@ -73,7 +47,9 @@ export function Admin() {
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const instBoxRef = useRef(null);
+  const docInputRef = useRef(null);
   const coverInputRef = useRef(null);
+  const coverJobRef = useRef(0);
 
   const user = session?.user || null;
   const isAdmin = user?.role === 'admin';
@@ -143,14 +119,18 @@ export function Admin() {
   }, [coverPreview]);
 
   function clearCover() {
+    coverJobRef.current += 1;
+    setCoverBusy(false);
     setCoverFile(null);
     setCoverPreview('');
+    setCoverSource('');
     if (coverInputRef.current) coverInputRef.current.value = '';
   }
 
   function resetDocForm() {
     setEditingDoc(null);
     setDocType(kinds[0]);
+    setAutoCover(true);
     setSelectedInstId('');
     setInstitutionText('');
     setInstMenuOpen(false);
@@ -161,6 +141,7 @@ export function Admin() {
   function startEditDoc(item) {
     setEditingDoc(item);
     setDocType(item.type || kinds[0]);
+    setAutoCover(false);
     setSelectedInstId(item.institutionId || '');
     setInstitutionText(item.institution || '');
     setInstMenuOpen(false);
@@ -170,17 +151,67 @@ export function Admin() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  async function runAutoCover(docFile) {
+    const jobId = ++coverJobRef.current;
+    setCoverBusy(true);
+    try {
+      const extracted = await extractAutoCover(docFile);
+      if (coverJobRef.current !== jobId || !extracted) return;
+      setCoverFile(extracted);
+      setCoverPreview(URL.createObjectURL(extracted));
+      setCoverSource('auto');
+      setRemoveCover(false);
+    } catch {
+      if (coverJobRef.current !== jobId) return;
+      if (coverSource === 'auto') clearCover();
+      setStatus('1-ci səhifədən avtomatik üz qabığı çıxarıla bilmədi; istəsəniz şəkli əllə seçin.');
+    } finally {
+      if (coverJobRef.current === jobId) setCoverBusy(false);
+    }
+  }
+
+  function handleDocFileChange(event) {
+    const docFile = event.target.files?.[0];
+    if (!docFile) {
+      if (coverSource === 'auto') clearCover();
+      return;
+    }
+    if (autoCover && coverSource !== 'manual') {
+      runAutoCover(docFile);
+    }
+  }
+
+  function handleAutoCoverToggle(event) {
+    const checked = event.target.checked;
+    setAutoCover(checked);
+    if (checked) {
+      const docFile = docInputRef.current?.files?.[0];
+      if (docFile && coverSource !== 'manual') {
+        runAutoCover(docFile);
+      }
+    } else {
+      coverJobRef.current += 1;
+      setCoverBusy(false);
+      if (coverSource === 'auto') clearCover();
+    }
+  }
+
   async function handleCoverChange(event) {
     const raw = event.target.files?.[0];
     if (!raw) {
       clearCover();
+      const docFile = docInputRef.current?.files?.[0];
+      if (autoCover && docFile) runAutoCover(docFile);
       return;
     }
+    coverJobRef.current += 1;
+    setCoverBusy(false);
     setStatus('');
     try {
       const fitted = await fitA4Cover(raw);
       setCoverFile(fitted);
       setCoverPreview(URL.createObjectURL(fitted));
+      setCoverSource('manual');
       setRemoveCover(false);
     } catch {
       clearCover();
@@ -542,17 +573,26 @@ export function Admin() {
                       })}
                       <label className="wide">
                         {editingDoc ? `Fayl · dəyişmək üçün seçin (mövcud: ${editingDoc.filename})` : 'Fayl · maksimum 20 MB'}
-                        <input type="file" name="file" required={!editingDoc} />
+                        <input ref={docInputRef} type="file" name="file" required={!editingDoc} onChange={handleDocFileChange} />
                       </label>
                       <div className="wide cover-upload">
-                        <label htmlFor="admin-cover-input">Üz qabığı · şaquli A4 (avtomatik uyğunlaşdırılır, istəyə bağlı)</label>
+                        <label htmlFor="admin-cover-input">Üz qabığı · şaquli A4 (istəyə bağlı)</label>
+                        <label className="check-row">
+                          <input type="checkbox" checked={autoCover} onChange={handleAutoCoverToggle} />
+                          <span>Avtomatik üz qabığı (sənədin 1-ci səhifəsindən)</span>
+                        </label>
                         <input id="admin-cover-input" ref={coverInputRef} type="file" name="cover" accept="image/png,image/jpeg,image/webp,image/gif" onChange={handleCoverChange} />
+                        {coverBusy && <p className="cover-busy">1-ci səhifədən avtomatik üz qabığı hazırlanır…</p>}
                         {coverPreview ? (
                           <div className="cover-preview-row">
                             <img className="cover-preview-img" src={coverPreview} alt="Üz qabığı önizləməsi" />
                             <div>
-                              <span>Standart A4 ölçüsünə (420×594) uyğunlaşdırıldı</span>
-                              <button type="button" className="btn-secondary" onClick={clearCover}>Seçilmiş üz qabığını sil</button>
+                              <span>
+                                {coverSource === 'auto'
+                                  ? '1-ci səhifədən avtomatik A4 (420×594) üz qabığı yaradıldı'
+                                  : 'Standart A4 ölçüsünə (420×594) uyğunlaşdırıldı'}
+                              </span>
+                              <button type="button" className="btn-secondary" onClick={() => { clearCover(); setAutoCover(false); }}>Üz qabığını sil</button>
                             </div>
                           </div>
                         ) : editingDoc?.hasCover && !removeCover ? (
@@ -574,7 +614,7 @@ export function Admin() {
                       </div>
                     </div>
                     <div className="inline-actions">
-                      <button disabled={busy || (!isAdmin && !user?.institutionId)}>
+                      <button disabled={busy || coverBusy || (!isAdmin && !user?.institutionId)}>
                         {editingDoc ? 'Dəyişiklikləri yadda saxla' : 'Kataloqa əlavə et'}
                       </button>
                       {editingDoc && (
