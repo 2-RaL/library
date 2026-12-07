@@ -106,6 +106,7 @@ export function Catalog() {
   const newsItems = announcements.filter(item => item.kind === 'news');
   const notificationItems = announcements.filter(item => item.kind === 'notification');
   const feedItems = sidebarFeed === 'news' ? newsItems : notificationItems;
+  const showSidebar = terms.length === 0;
 
   return <>
     <header><div className="wrap"><a className="brand" href="/"><span className="mark" aria-hidden="true">▥</span>Kitabxana</a></div></header>
@@ -126,7 +127,7 @@ export function Catalog() {
       </div></div>
     </section>
       <section ref={catalog} className="catalog wrap" id="catalog">
-        <div className="catalog-layout">
+        <div className={showSidebar ? 'catalog-layout' : 'catalog-layout no-sidebar'}>
           <div className="catalog-main">
             <div className="heading"><h2>Kataloq</h2><span className="count" aria-live="polite">{records && matches.length + (records.length ? ' sənəd' : ' nümunə')}</span></div>
             <div className="tabs" aria-label="Sənəd növü">{['', ...kinds].map(type => <button className="tab" type="button" key={type} aria-pressed={kind === type} onClick={() => setKind(type)}>{type || 'Hamısı'}</button>)}</div>
@@ -141,51 +142,53 @@ export function Catalog() {
             })}</div>
           </div>
 
-          <aside className="sidebar" aria-label="Xəbərlər və bildirişlər">
-            <div className="sidebar-box">
-              <div className="sidebar-buttons" role="tablist" aria-label="Məlumat bölmələri">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={sidebarFeed === 'news'}
-                  aria-pressed={sidebarFeed === 'news'}
-                  className="sidebar-btn"
-                  onClick={() => setSidebarFeed('news')}
-                >
-                  Xəbərlər <span>{newsItems.length}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={sidebarFeed === 'notification'}
-                  aria-pressed={sidebarFeed === 'notification'}
-                  className="sidebar-btn"
-                  onClick={() => setSidebarFeed('notification')}
-                >
-                  Bildirişlər <span>{notificationItems.length}</span>
-                </button>
+          {showSidebar && (
+            <aside className="sidebar" aria-label="Xəbərlər və bildirişlər">
+              <div className="sidebar-box">
+                <div className="sidebar-buttons" role="tablist" aria-label="Məlumat bölmələri">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sidebarFeed === 'news'}
+                    aria-pressed={sidebarFeed === 'news'}
+                    className="sidebar-btn"
+                    onClick={() => setSidebarFeed('news')}
+                  >
+                    Xəbərlər <span>{newsItems.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sidebarFeed === 'notification'}
+                    aria-pressed={sidebarFeed === 'notification'}
+                    className="sidebar-btn"
+                    onClick={() => setSidebarFeed('notification')}
+                  >
+                    Bildirişlər <span>{notificationItems.length}</span>
+                  </button>
+                </div>
+                <div className="sidebar-feed" role="tabpanel">
+                  {feedItems.length ? (
+                    <ul className="sidebar-list">
+                      {feedItems.map(item => (
+                        <li key={item.id}>
+                          <button type="button" className="sidebar-item" onClick={() => setActiveAnnouncement(item)}>
+                            <span className="sidebar-date">{formatDate(item.created)}</span>
+                            <strong>{item.title}</strong>
+                            <p>{item.body}</p>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="sidebar-empty">
+                      {sidebarFeed === 'news' ? 'Hazırda xəbər yoxdur.' : 'Hazırda bildiriş yoxdur.'}
+                    </p>
+                  )}
+                </div>
               </div>
-              <div className="sidebar-feed" role="tabpanel">
-                {feedItems.length ? (
-                  <ul className="sidebar-list">
-                    {feedItems.map(item => (
-                      <li key={item.id}>
-                        <button type="button" className="sidebar-item" onClick={() => setActiveAnnouncement(item)}>
-                          <span className="sidebar-date">{formatDate(item.created)}</span>
-                          <strong>{item.title}</strong>
-                          <p>{item.body}</p>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="sidebar-empty">
-                    {sidebarFeed === 'news' ? 'Hazırda xəbər yoxdur.' : 'Hazırda bildiriş yoxdur.'}
-                  </p>
-                )}
-              </div>
-            </div>
-          </aside>
+            </aside>
+          )}
         </div>
       </section></main>
     <footer><div className="wrap">Kitabxana · Elektron sənəd kataloqu</div></footer>
