@@ -2,7 +2,7 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { fields, kinds } from './shared/catalog.js';
+import { fields, isFieldHiddenForKind, kinds } from './shared/catalog.js';
 import { openStorage } from './server/storage.js';
 import { configureAuth, hashPassword } from './server/auth.js';
 import { previewDocument, rasterTypes } from './server/preview.js';
@@ -84,6 +84,10 @@ app.post('/api/admin/documents', auth.sameOrigin, auth.requireAuth,
     if (file.size > maxFile) return res.status(413).json({ error: 'Fayl 20 MB-dan böyükdür.' });
     const record = { id: randomUUID(), type, created: new Date().toISOString() };
     for (const key of Object.keys(fields)) {
+      if (isFieldHiddenForKind(type, key)) {
+        record[key] = '';
+        continue;
+      }
       const value = data.get(key);
       record[key] = typeof value === 'string' ? value.trim() : '';
       if (record[key].length > (key === 'summary' ? 4000 : 500)) {

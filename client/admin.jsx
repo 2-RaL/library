@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { fields, kinds } from '../shared/catalog.js';
+import { fields, isFieldHiddenForKind, kinds } from '../shared/catalog.js';
 import './admin.css';
 
 const normalize = value => String(value ?? '').toLocaleLowerCase('az').normalize('NFD')
@@ -31,6 +31,7 @@ export function Admin() {
   const [selectedInstId, setSelectedInstId] = useState('');
   const [institutionText, setInstitutionText] = useState('');
   const [instMenuOpen, setInstMenuOpen] = useState(false);
+  const [docType, setDocType] = useState(kinds[0]);
   const [annFilter, setAnnFilter] = useState('all');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -114,6 +115,7 @@ export function Admin() {
       setRecords(previous => [result, ...previous]);
       setStatus('Sənəd kataloqa əlavə edildi.');
       form.reset();
+      setDocType(kinds[0]);
       setSelectedInstId('');
       setInstitutionText('');
       setInstMenuOpen(false);
@@ -335,9 +337,12 @@ export function Admin() {
                     <div className="fields">
                       <label>
                         Sənəd növü
-                        <select name="type">{kinds.map(kind => <option key={kind}>{kind}</option>)}</select>
+                        <select name="type" value={docType} onChange={event => setDocType(event.target.value)}>
+                          {kinds.map(kind => <option key={kind}>{kind}</option>)}
+                        </select>
                       </label>
                       {Object.entries(fields).map(([key, label]) => {
+                        if (isFieldHiddenForKind(docType, key)) return null;
                         if (key === 'summary') {
                           return <label key={key} className="wide">{label}<textarea name={key} maxLength={4000} /></label>;
                         }

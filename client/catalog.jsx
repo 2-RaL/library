@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { fields, kinds } from '../shared/catalog.js';
+import { fields, isFieldHiddenForKind, kinds } from '../shared/catalog.js';
 import { samples } from './samples.js';
 import './catalog.css';
 
@@ -34,7 +34,7 @@ function Details({ record, close }) {
   return <dialog ref={dialog} id="details" aria-labelledby="detail-title" onClose={close}>
     <div className="dialog-head"><h2 id="detail-title">{record.title}</h2><button type="button" className="close" aria-label="Bağla" onClick={() => dialog.current.close()}>×</button></div>
     <div id="detail-body">
-      <dl>{Object.entries(fields).map(([key, label]) => <div key={key}><dt>{label}</dt><dd className={record[key]?.trim() ? undefined : 'missing-field'}>{record[key]?.trim() || 'Qeyd edilməyib'}</dd></div>)}</dl>
+      <dl>{Object.entries(fields).filter(([key]) => !isFieldHiddenForKind(record.type, key) || record[key]?.trim()).map(([key, label]) => <div key={key}><dt>{label}</dt><dd className={record[key]?.trim() ? undefined : 'missing-field'}>{record[key]?.trim() || 'Qeyd edilməyib'}</dd></div>)}</dl>
       <div className="detail-actions">{record.sample ? <><button className="solid" disabled>Bax</button><button className="outline" disabled>Yüklə</button></> :
         <><a className="solid" href={file + '?view=1'} target="_blank" rel="noopener">Bax</a><a className="outline" href={file + '?download=1'}>Yüklə</a></>}</div>
       {record.sample && <p className="detail-note">Nümunə qeydinə fayl əlavə edilməyib.</p>}
@@ -136,7 +136,7 @@ export function Catalog() {
               const index = kinds.indexOf(item.type);
               return <button type="button" className="card" key={item.id || item.title} onClick={() => setRecord(item)}>
                 <div className="cover" aria-hidden="true"><span className="book" style={{ '--book': ['#793c32', '#344e43', '#76532c', '#514159', '#4e4945'][index] }}>{['◇', '✦', '❖', '✧', '◈'][index]}</span></div>
-                <div className="card-body"><span className="type">{item.type}{item.sample ? ' · Nümunə' : ''}</span><h3>{item.title}</h3><p>{item.author || item.topic}</p></div>
+                <div className="card-body"><span className="type">{item.type}{item.sample ? ' · Nümunə' : ''}</span><h3>{item.title}</h3><p>{item.author || item.topic || item.institution}</p></div>
               </button>;
             })}</div>
           </div>
