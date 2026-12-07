@@ -16,10 +16,21 @@ app.use('/api', (_, res, next) => {
   next();
 });
 const auth = configureAuth(app, process.env);
-const storage = await openStorage(process.env);
+let storagePromise = null;
+function getStorage() {
+  storagePromise ??= openStorage(process.env).catch(error => {
+    storagePromise = null;
+    throw error;
+  });
+  return storagePromise;
+}
+getStorage().catch(error => console.error('Storage init error:', error.code || error.message));
 
 app.get('/api/health', (_req, res) => res.json({ok:true}));
-app.get('/api/documents', async (_req, res) => res.json({records:await storage.list()}));
+app.get('/api/documents', async (_req, res) => {
+  const storage = await getStorage();
+  res.json({records:await storage.list()});
+});
 
 app.post('/api/admin/documents', auth.sameOrigin, auth.requireAdmin,
   express.raw({type:'multipart/form-data', limit:maxFile + 65536}),
@@ -46,12 +57,14 @@ app.post('/api/admin/documents', auth.sameOrigin, auth.requireAdmin,
     const bytes = Buffer.from(await file.arrayBuffer());
     record.filename = [...file.name].slice(0,160).join('').toWellFormed();
     record.isPdf = bytes.subarray(0,5).equals(Buffer.from('%PDF-'));
+    const storage = await getStorage();
     await storage.add(record, bytes);
     res.status(201).json(record);
   }
 );
 app.get('/api/file/:id', async (req, res) => {
   const {id} = req.params;
+  const storage = await getStorage();
   const entry = /^[a-f0-9-]{36}$/u.test(id) ? await storage.get(id) : null;
   if (!entry) return res.status(404).json({error:'Fayl tapılmadı.'});
   const {record, bytes} = entry;
