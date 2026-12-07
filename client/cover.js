@@ -46,8 +46,8 @@ export async function extractAutoCover(file) {
   if (!isPdf) return null;
 
   const [pdfjsLib, workerMod] = await Promise.all([
-    import('pdfjs-dist'),
-    import('pdfjs-dist/build/pdf.worker.min.mjs?url')
+    import('pdfjs-dist/legacy/build/pdf.mjs'),
+    import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')
   ]);
   pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
 
@@ -64,7 +64,7 @@ export async function extractAutoCover(file) {
     const renderCtx = renderCanvas.getContext('2d');
     renderCtx.fillStyle = '#ffffff';
     renderCtx.fillRect(0, 0, renderCanvas.width, renderCanvas.height);
-    await page.render({ canvas: renderCanvas, canvasContext: renderCtx, viewport }).promise;
+    await page.render({ canvas: renderCanvas, viewport }).promise;
     return await fitSourceToA4(renderCanvas, renderCanvas.width, renderCanvas.height);
   } finally {
     await pdf.destroy();

@@ -161,7 +161,8 @@ export function Admin() {
       setCoverPreview(URL.createObjectURL(extracted));
       setCoverSource('auto');
       setRemoveCover(false);
-    } catch {
+    } catch (error) {
+      console.error('Auto cover error:', error);
       if (coverJobRef.current !== jobId) return;
       if (coverSource === 'auto') clearCover();
       setStatus('1-ci səhifədən avtomatik üz qabığı çıxarıla bilmədi; istəsəniz şəkli əllə seçin.');
