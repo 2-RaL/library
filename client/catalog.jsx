@@ -74,6 +74,7 @@ export function Catalog() {
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState('');
   const [kind, setKind] = useState('');
+  const [yearFilter, setYearFilter] = useState('');
   const [record, setRecord] = useState(null);
   const [menu, setMenu] = useState(false);
   const search = useRef(null);
@@ -105,15 +106,18 @@ export function Catalog() {
   }, [menu]);
 
   const terms = normalize(query).split(/\s+/u).filter(Boolean);
-  const matches = (records?.length ? records : records ? samples : []).filter(item => {
+  const sourceRecords = records?.length ? records : records ? samples : [];
+  const years = [...new Set(sourceRecords.map(item => item.year?.trim()).filter(Boolean))]
+    .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  const matches = sourceRecords.filter(item => {
     const text = normalize(scope ? item[scope] : [...Object.keys(fields).map(key => item[key]), item.type].join(' '));
-    return (!kind || item.type === kind) && terms.every(term => text.includes(term));
+    return (!kind || item.type === kind) && (!yearFilter || item.year?.trim() === yearFilter) && terms.every(term => text.includes(term));
   });
 
   const newsItems = announcements.filter(item => item.kind === 'news');
   const notificationItems = announcements.filter(item => item.kind === 'notification');
   const feedItems = sidebarFeed === 'news' ? newsItems : notificationItems;
-  const showSidebar = terms.length === 0;
+  const showSidebar = terms.length === 0 && !yearFilter;
 
   return <>
     <header><div className="wrap"><a className="brand" href="/"><span className="mark" aria-hidden="true">▥</span>Kitabxana</a></div></header>
@@ -137,7 +141,13 @@ export function Catalog() {
         <div className={showSidebar ? 'catalog-layout' : 'catalog-layout no-sidebar'}>
           <div className="catalog-main">
             <div className="heading"><h2>Kataloq</h2><span className="count" aria-live="polite">{records && matches.length + (records.length ? ' sənəd' : ' nümunə')}</span></div>
-            <div className="tabs" aria-label="Sənəd növü">{['', ...kinds].map(type => <button className="tab" type="button" key={type} aria-pressed={kind === type} onClick={() => setKind(type)}>{type || 'Hamısı'}</button>)}</div>
+            <div className="tabs-row">
+              <div className="tabs" aria-label="Sənəd növü">{['', ...kinds].map(type => <button className="tab" type="button" key={type} aria-pressed={kind === type} onClick={() => setKind(type)}>{type || 'Hamısı'}</button>)}</div>
+              <select className="year-select" aria-label="İl üzrə filtr" value={yearFilter} onChange={event => setYearFilter(event.target.value)}>
+                <option value="">Bütün illər</option>
+                {years.map(y => <option key={y} value={y}>{y}</option>)}
+              </select>
+            </div>
             {failed && <p role="alert">Kataloqu yükləmək mümkün olmadı.</p>}
             {!failed && !matches.length && <p className="empty">{records ? 'Axtarışa uyğun sənəd tapılmadı.' : 'Kataloq yüklənir…'}</p>}
             <div className="grid">{matches.map(item => {
@@ -148,7 +158,7 @@ export function Catalog() {
                     ? <img className="cover-img" src={coverUrl(item)} alt="" loading="lazy" />
                     : <span className="book" style={{ '--book': ['#793c32', '#344e43', '#76532c', '#514159', '#4e4945'][index] }}>{['◇', '✦', '❖', '✧', '◈'][index]}</span>}
                 </div>
-                <div className="card-body"><span className="type">{item.type}{item.sample ? ' · Nümunə' : ''}</span><h3>{item.title}</h3><p>{item.author || item.topic || item.institution}</p></div>
+                <div className="card-body"><span className="type">{item.type}{item.year ? ` · ${item.year}` : ''}{item.sample ? ' · Nümunə' : ''}</span><h3>{item.title}</h3><p>{item.author || item.topic || item.institution}</p></div>
               </button>;
             })}</div>
           </div>

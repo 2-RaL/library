@@ -567,7 +567,14 @@ export function Admin() {
                         return (
                           <label key={key}>
                             {key === 'title' ? 'Sənədin adı' : label}
-                            <input name={key} maxLength={500} required={key === 'title'} defaultValue={editingDoc?.[key] || ''} />
+                            <input
+                              name={key}
+                              maxLength={key === 'year' ? 20 : 500}
+                              inputMode={key === 'year' ? 'numeric' : undefined}
+                              placeholder={key === 'year' ? 'Məs: 2025' : undefined}
+                              required={key === 'title'}
+                              defaultValue={editingDoc?.[key] || ''}
+                            />
                           </label>
                         );
                       })}
@@ -635,7 +642,7 @@ export function Admin() {
                           )}
                           <div>
                             <a href={'/api/file/' + encodeURIComponent(item.id) + '?view=1'} target="_blank" rel="noopener">{item.title}</a>
-                            <span>{[item.type, item.author, item.institution].filter(Boolean).join(' · ')}</span>
+                            <span>{[item.type, item.year, item.author, item.institution].filter(Boolean).join(' · ')}</span>
                           </div>
                         </div>
                         <div className="inline-actions">
