@@ -27,6 +27,8 @@ function formatDate(iso) {
   }
 }
 
+const coverUrl = item => '/api/cover/' + encodeURIComponent(item.id) + (item.coverVersion ? '?v=' + item.coverVersion : '');
+
 function Details({ record, close }) {
   const dialog = useRef(null);
   useEffect(() => { dialog.current.showModal(); }, []);
@@ -36,7 +38,7 @@ function Details({ record, close }) {
     <div id="detail-body">
       {record.hasCover && (
         <div className="detail-cover-wrap">
-          <img className="detail-cover" src={'/api/cover/' + encodeURIComponent(record.id)} alt={record.title} />
+          <img className="detail-cover" src={coverUrl(record)} alt={record.title} />
         </div>
       )}
       <dl>{Object.entries(fields).filter(([key]) => !isFieldHiddenForKind(record.type, key) || record[key]?.trim()).map(([key, label]) => <div key={key}><dt>{label}</dt><dd className={record[key]?.trim() ? undefined : 'missing-field'}>{record[key]?.trim() || 'Qeyd edilməyib'}</dd></div>)}</dl>
@@ -143,7 +145,7 @@ export function Catalog() {
               return <button type="button" className="card" key={item.id || item.title} onClick={() => setRecord(item)}>
                 <div className="cover" aria-hidden="true">
                   {item.hasCover
-                    ? <img className="cover-img" src={'/api/cover/' + encodeURIComponent(item.id)} alt="" loading="lazy" />
+                    ? <img className="cover-img" src={coverUrl(item)} alt="" loading="lazy" />
                     : <span className="book" style={{ '--book': ['#793c32', '#344e43', '#76532c', '#514159', '#4e4945'][index] }}>{['◇', '✦', '❖', '✧', '◈'][index]}</span>}
                 </div>
                 <div className="card-body"><span className="type">{item.type}{item.sample ? ' · Nümunə' : ''}</span><h3>{item.title}</h3><p>{item.author || item.topic || item.institution}</p></div>

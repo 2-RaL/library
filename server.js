@@ -72,77 +72,119 @@ app.get('/api/admin/documents', auth.requireAuth, async (req, res) => {
   });
 });
 
+async function parseDocumentPayload(req, authUser, storage, existingRecord = null) {
+  let data;
+  try {
+    if (!Buffer.isBuffer(req.body)) throw new Error();
+    const request = new Request('http://localhost', {
+      method: 'POST', headers: { 'Content-Type': req.get('Content-Type') }, body: req.body
+    });
+    data = await request.formData();
+  } catch { return { status: 400, error: 'Yükləmə formasını yoxlayın.' }; }
+
+  const file = data.get('file');
+  const hasNewFile = file instanceof File && file.size > 0;
+  const type = data.get('type');
+  if (!kinds.includes(type) || (!existingRecord && !hasNewFile)) {
+    return { status: 400, error: 'Sənəd növünü seçin və fayl əlavə edin.' };
+  }
+  if (hasNewFile && file.size > maxFile) return { status: 413, error: 'Fayl 20 MB-dan böyükdür.' };
+
+  const record = existingRecord
+    ? { ...existingRecord, type }
+    : { id: randomUUID(), type, created: new Date().toISOString() };
+
+  for (const key of Object.keys(fields)) {
+    if (isFieldHiddenForKind(type, key)) {
+      record[key] = '';
+      continue;
+    }
+    const value = data.get(key);
+    record[key] = typeof value === 'string' ? value.trim() : '';
+    if (record[key].length > (key === 'summary' ? 4000 : 500)) {
+      return { status: 400, error: 'Sənəd məlumatları çox uzundur.' };
+    }
+  }
+  if (!record.title) return { status: 400, error: 'Sənədin adını daxil edin.' };
+
+  if (authUser.role === 'editor') {
+    record.institutionId = authUser.institutionId;
+    record.institution = authUser.institutionName;
+  } else {
+    const institutionId = typeof data.get('institutionId') === 'string' ? data.get('institutionId').trim() : '';
+    if (institutionId) {
+      if (!uuidPattern.test(institutionId)) return { status: 400, error: 'Qurum seçimi yanlışdır.' };
+      const inst = await storage.getInstitution(institutionId);
+      if (!inst) return { status: 400, error: 'Seçilən qurum tapılmadı.' };
+      record.institutionId = inst.id;
+      record.institution = inst.name;
+    } else {
+      delete record.institutionId;
+    }
+  }
+  if (!existingRecord) record.createdBy = authUser.email;
+
+  let bytes = null;
+  if (hasNewFile) {
+    bytes = Buffer.from(await file.arrayBuffer());
+    record.filename = [...file.name].slice(0, 160).join('').toWellFormed();
+    record.isPdf = bytes.subarray(0, 5).equals(Buffer.from('%PDF-'));
+  }
+
+  let cover = null;
+  const removeCover = Boolean(existingRecord) && data.get('removeCover') === '1';
+  if (removeCover) {
+    record.hasCover = false;
+    delete record.coverVersion;
+  } else {
+    const coverFile = data.get('cover');
+    if (coverFile instanceof File && coverFile.size > 0) {
+      if (coverFile.size > maxCover) {
+        return { status: 413, error: 'Üz qabığı şəkli 5 MB-dan böyükdür.' };
+      }
+      const coverBytes = Buffer.from(await coverFile.arrayBuffer());
+      const coverMime = detectImageMime(coverBytes);
+      if (!coverMime) {
+        return { status: 400, error: 'Üz qabığı yalnız PNG, JPG, WebP və ya GIF ola bilər.' };
+      }
+      cover = { mime: coverMime, bytes: coverBytes };
+      record.hasCover = true;
+      record.coverVersion = Date.now();
+    }
+  }
+
+  return { record, bytes, cover, removeCover };
+}
+
 app.post('/api/admin/documents', auth.sameOrigin, auth.requireAuth,
   express.raw({ type: 'multipart/form-data', limit: maxFile + maxCover + 65536 }),
   async (req, res) => {
     if (req.authUser.role === 'editor' && (!req.authUser.institutionId || !req.authUser.institutionName)) {
       return res.status(403).json({ error: 'Sizə qurum təhkim olunmayıb.' });
     }
-    let data;
-    try {
-      if (!Buffer.isBuffer(req.body)) throw new Error();
-      const request = new Request('http://localhost', {
-        method: 'POST', headers: { 'Content-Type': req.get('Content-Type') }, body: req.body
-      });
-      data = await request.formData();
-    } catch { return res.status(400).json({ error: 'Yükləmə formasını yoxlayın.' }); }
-    const file = data.get('file');
-    const type = data.get('type');
-    if (!(file instanceof File) || !file.size || !kinds.includes(type)) {
-      return res.status(400).json({ error: 'Sənəd növünü seçin və fayl əlavə edin.' });
-    }
-    if (file.size > maxFile) return res.status(413).json({ error: 'Fayl 20 MB-dan böyükdür.' });
-    const record = { id: randomUUID(), type, created: new Date().toISOString() };
-    for (const key of Object.keys(fields)) {
-      if (isFieldHiddenForKind(type, key)) {
-        record[key] = '';
-        continue;
-      }
-      const value = data.get(key);
-      record[key] = typeof value === 'string' ? value.trim() : '';
-      if (record[key].length > (key === 'summary' ? 4000 : 500)) {
-        return res.status(400).json({ error: 'Sənəd məlumatları çox uzundur.' });
-      }
-    }
-    if (!record.title) return res.status(400).json({ error: 'Sənədin adını daxil edin.' });
-
     const storage = await getStorage();
-    if (req.authUser.role === 'editor') {
-      record.institutionId = req.authUser.institutionId;
-      record.institution = req.authUser.institutionName;
-    } else {
-      const institutionId = typeof data.get('institutionId') === 'string' ? data.get('institutionId').trim() : '';
-      if (institutionId) {
-        if (!uuidPattern.test(institutionId)) return res.status(400).json({ error: 'Qurum seçimi yanlışdır.' });
-        const inst = await storage.getInstitution(institutionId);
-        if (!inst) return res.status(400).json({ error: 'Seçilən qurum tapılmadı.' });
-        record.institutionId = inst.id;
-        record.institution = inst.name;
-      }
+    const parsed = await parseDocumentPayload(req, req.authUser, storage);
+    if (parsed.error) return res.status(parsed.status).json({ error: parsed.error });
+    await storage.add(parsed.record, parsed.bytes, parsed.cover);
+    res.status(201).json(parsed.record);
+  }
+);
+
+app.put('/api/admin/documents/:id', auth.sameOrigin, auth.requireAuth,
+  express.raw({ type: 'multipart/form-data', limit: maxFile + maxCover + 65536 }),
+  async (req, res) => {
+    const { id } = req.params;
+    if (!uuidPattern.test(id)) return res.status(404).json({ error: 'Sənəd tapılmadı.' });
+    const storage = await getStorage();
+    const entry = await storage.get(id);
+    if (!entry) return res.status(404).json({ error: 'Sənəd tapılmadı.' });
+    if (!belongsToInstitution(entry.record, req.authUser)) {
+      return res.status(403).json({ error: 'Yalnız öz qurumunuzun sənədlərini redaktə edə bilərsiniz.' });
     }
-    record.createdBy = req.authUser.email;
-
-    const bytes = Buffer.from(await file.arrayBuffer());
-    record.filename = [...file.name].slice(0, 160).join('').toWellFormed();
-    record.isPdf = bytes.subarray(0, 5).equals(Buffer.from('%PDF-'));
-
-    let cover = null;
-    const coverFile = data.get('cover');
-    if (coverFile instanceof File && coverFile.size > 0) {
-      if (coverFile.size > maxCover) {
-        return res.status(413).json({ error: 'Üz qabığı şəkli 5 MB-dan böyükdür.' });
-      }
-      const coverBytes = Buffer.from(await coverFile.arrayBuffer());
-      const coverMime = detectImageMime(coverBytes);
-      if (!coverMime) {
-        return res.status(400).json({ error: 'Üz qabığı yalnız PNG, JPG, WebP və ya GIF ola bilər.' });
-      }
-      cover = { mime: coverMime, bytes: coverBytes };
-      record.hasCover = true;
-    }
-
-    await storage.add(record, bytes, cover);
-    res.status(201).json(record);
+    const parsed = await parseDocumentPayload(req, req.authUser, storage, entry.record);
+    if (parsed.error) return res.status(parsed.status).json({ error: parsed.error });
+    const updated = await storage.updateDocument(id, parsed.record, parsed.bytes, parsed.cover, parsed.removeCover);
+    res.json(updated);
   }
 );
 
@@ -244,6 +286,21 @@ app.patch('/api/admin/users/:id', auth.sameOrigin, auth.requireAdmin, express.js
   if (!existing) return res.status(404).json({ error: 'İstifadəçi tapılmadı.' });
 
   const patch = {};
+  if (req.body?.name !== undefined) {
+    const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+    if (name.length < 2 || name.length > 150) return res.status(400).json({ error: 'Ad 2-150 simvol arasında olmalıdır.' });
+    patch.name = name;
+  }
+  if (req.body?.email !== undefined) {
+    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email) || email.length > 250) {
+      return res.status(400).json({ error: 'Düzgün e-poçt ünvanı daxil edin.' });
+    }
+    if (email === auth.superAdminEmail) {
+      return res.status(409).json({ error: 'Bu e-poçt baş admin üçün istifadə olunur.' });
+    }
+    patch.email = email;
+  }
   if (req.body?.institutionId !== undefined) {
     const institutionId = typeof req.body.institutionId === 'string' ? req.body.institutionId.trim() : '';
     if (!uuidPattern.test(institutionId) || !(await storage.getInstitution(institutionId))) {
@@ -258,8 +315,13 @@ app.patch('/api/admin/users/:id', auth.sameOrigin, auth.requireAdmin, express.js
     }
     patch.passwordHash = hashPassword(req.body.password);
   }
-  const updated = await storage.updateUser(id, patch);
-  res.json(updated);
+  try {
+    const updated = await storage.updateUser(id, patch);
+    res.json(updated);
+  } catch (error) {
+    if (isDuplicateError(error)) return res.status(409).json({ error: 'Bu e-poçtla istifadəçi artıq mövcuddur.' });
+    throw error;
+  }
 });
 
 app.delete('/api/admin/users/:id', auth.sameOrigin, auth.requireAdmin, async (req, res) => {

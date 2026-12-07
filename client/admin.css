@@ -22,6 +22,8 @@ h2{font-size:25px;margin:0 0 18px}
 .warn-box{margin:0 0 14px;padding:10px 13px;border-radius:8px;border:1px solid #e1c7a5;background:#fbf2e4;color:#5c3b15;font-size:14px}
 .columns{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px;align-items:start}
 .panel{border:1px solid #ded7c8;border-radius:12px;background:#fffcf6;padding:22px}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+.panel-head h2{margin:0}
 .fields{display:grid;grid-template-columns:1fr 1fr;gap:13px;margin-bottom:16px}
 .fields label{display:grid;gap:5px;font-size:14px;font-weight:650}
 .wide{grid-column:1/-1}

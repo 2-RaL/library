@@ -7,6 +7,7 @@ const normalize = value => String(value ?? '').toLocaleLowerCase('az').normalize
 
 const COVER_WIDTH = 420;
 const COVER_HEIGHT = 594;
+const coverUrl = item => '/api/cover/' + encodeURIComponent(item.id) + (item.coverVersion ? '?v=' + item.coverVersion : '');
 
 async function fitA4Cover(file) {
   const bitmap = await createImageBitmap(file);
@@ -65,6 +66,9 @@ export function Admin() {
   const [docType, setDocType] = useState(kinds[0]);
   const [coverFile, setCoverFile] = useState(null);
   const [coverPreview, setCoverPreview] = useState('');
+  const [removeCover, setRemoveCover] = useState(false);
+  const [editingDoc, setEditingDoc] = useState(null);
+  const [editingUser, setEditingUser] = useState(null);
   const [annFilter, setAnnFilter] = useState('all');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -144,6 +148,28 @@ export function Admin() {
     if (coverInputRef.current) coverInputRef.current.value = '';
   }
 
+  function resetDocForm() {
+    setEditingDoc(null);
+    setDocType(kinds[0]);
+    setSelectedInstId('');
+    setInstitutionText('');
+    setInstMenuOpen(false);
+    setRemoveCover(false);
+    clearCover();
+  }
+
+  function startEditDoc(item) {
+    setEditingDoc(item);
+    setDocType(item.type || kinds[0]);
+    setSelectedInstId(item.institutionId || '');
+    setInstitutionText(item.institution || '');
+    setInstMenuOpen(false);
+    setRemoveCover(false);
+    clearCover();
+    setStatus('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   async function handleCoverChange(event) {
     const raw = event.target.files?.[0];
     if (!raw) {
@@ -155,6 +181,7 @@ export function Admin() {
       const fitted = await fitA4Cover(raw);
       setCoverFile(fitted);
       setCoverPreview(URL.createObjectURL(fitted));
+      setRemoveCover(false);
     } catch {
       clearCover();
       setStatus('Üz qabığı şəkli oxuna bilmədi. PNG, JPG və ya WebP seçin.');
@@ -165,24 +192,29 @@ export function Admin() {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    if (data.get('file').size > 20 * 1024 * 1024) {
+    const pickedFile = data.get('file');
+    if (pickedFile instanceof File && pickedFile.size > 20 * 1024 * 1024) {
       setStatus('Fayl 20 MB-dan böyükdür.');
       return;
     }
     data.delete('cover');
     if (coverFile) data.set('cover', coverFile, coverFile.name);
+    if (editingDoc && removeCover && !coverFile) data.set('removeCover', '1');
     setBusy(true);
     setStatus('');
     try {
-      const result = await api('/api/admin/documents', { method: 'POST', body: data });
-      setRecords(previous => [result, ...previous]);
-      setStatus('Sənəd kataloqa əlavə edildi.');
-      form.reset();
-      setDocType(kinds[0]);
-      setSelectedInstId('');
-      setInstitutionText('');
-      setInstMenuOpen(false);
-      clearCover();
+      if (editingDoc) {
+        const updated = await api(`/api/admin/documents/${encodeURIComponent(editingDoc.id)}`, { method: 'PUT', body: data });
+        setRecords(previous => previous.map(item => (item.id === updated.id ? updated : item)));
+        setStatus('Sənəd məlumatları yeniləndi.');
+        resetDocForm();
+      } else {
+        const result = await api('/api/admin/documents', { method: 'POST', body: data });
+        setRecords(previous => [result, ...previous]);
+        setStatus('Sənəd kataloqa əlavə edildi.');
+        form.reset();
+        resetDocForm();
+      }
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -197,6 +229,7 @@ export function Admin() {
     try {
       await api(`/api/admin/documents/${encodeURIComponent(id)}`, { method: 'DELETE' });
       setRecords(previous => previous.filter(item => item.id !== id));
+      if (editingDoc?.id === id) resetDocForm();
       setStatus('Sənəd silindi.');
     } catch (error) {
       setStatus(error.message);
@@ -246,17 +279,29 @@ export function Admin() {
     event.preventDefault();
     const form = event.currentTarget;
     const payload = Object.fromEntries(new FormData(form));
+    if (editingUser && !payload.password) delete payload.password;
     setBusy(true);
     setStatus('');
     try {
-      const created = await api('/api/admin/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      setUsers(previous => [created, ...previous]);
-      setStatus('Redaktor istifadəçi yaradıldı.');
-      form.reset();
+      if (editingUser) {
+        const updated = await api(`/api/admin/users/${encodeURIComponent(editingUser.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        setUsers(previous => previous.map(item => (item.id === updated.id ? updated : item)));
+        setEditingUser(null);
+        setStatus('Redaktor məlumatları yeniləndi.');
+      } else {
+        const created = await api('/api/admin/users', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        setUsers(previous => [created, ...previous]);
+        setStatus('Redaktor istifadəçi yaradıldı.');
+        form.reset();
+      }
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -274,6 +319,7 @@ export function Admin() {
         body: JSON.stringify(patch)
       });
       setUsers(previous => previous.map(item => (item.id === id ? updated : item)));
+      if (editingUser?.id === id) setEditingUser(updated);
       setStatus(message);
     } catch (error) {
       setStatus(error.message);
@@ -289,6 +335,7 @@ export function Admin() {
     try {
       await api(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
       setUsers(previous => previous.filter(item => item.id !== id));
+      if (editingUser?.id === id) setEditingUser(null);
       setStatus('İstifadəçi silindi.');
     } catch (error) {
       setStatus(error.message);
@@ -393,11 +440,16 @@ export function Admin() {
             {(tab === 'documents' || !isAdmin) && (
               <div className="columns">
                 <section className="panel">
-                  <h2>Yeni sənəd</h2>
+                  <div className="panel-head">
+                    <h2>{editingDoc ? 'Sənədi redaktə et' : 'Yeni sənəd'}</h2>
+                    {editingDoc && (
+                      <button type="button" className="btn-secondary" onClick={resetDocForm}>Ləğv et</button>
+                    )}
+                  </div>
                   {!isAdmin && !user?.institutionId && (
                     <p className="warn-box">Sizə qurum təhkim olunmayıb. Sənəd əlavə etmək üçün adminlə əlaqə saxlayın.</p>
                   )}
-                  <form onSubmit={submitDocument}>
+                  <form key={editingDoc?.id || 'new-doc'} onSubmit={submitDocument}>
                     <div className="fields">
                       <label>
                         Sənəd növü
@@ -408,7 +460,7 @@ export function Admin() {
                       {Object.entries(fields).map(([key, label]) => {
                         if (isFieldHiddenForKind(docType, key)) return null;
                         if (key === 'summary') {
-                          return <label key={key} className="wide">{label}<textarea name={key} maxLength={4000} /></label>;
+                          return <label key={key} className="wide">{label}<textarea name={key} maxLength={4000} defaultValue={editingDoc?.[key] || ''} /></label>;
                         }
                         if (key === 'institution') {
                           if (!isAdmin) {
@@ -484,26 +536,51 @@ export function Admin() {
                         return (
                           <label key={key}>
                             {key === 'title' ? 'Sənədin adı' : label}
-                            <input name={key} maxLength={500} required={key === 'title'} />
+                            <input name={key} maxLength={500} required={key === 'title'} defaultValue={editingDoc?.[key] || ''} />
                           </label>
                         );
                       })}
-                      <label className="wide">Fayl · maksimum 20 MB<input type="file" name="file" required /></label>
+                      <label className="wide">
+                        {editingDoc ? `Fayl · dəyişmək üçün seçin (mövcud: ${editingDoc.filename})` : 'Fayl · maksimum 20 MB'}
+                        <input type="file" name="file" required={!editingDoc} />
+                      </label>
                       <div className="wide cover-upload">
                         <label htmlFor="admin-cover-input">Üz qabığı · şaquli A4 (avtomatik uyğunlaşdırılır, istəyə bağlı)</label>
                         <input id="admin-cover-input" ref={coverInputRef} type="file" name="cover" accept="image/png,image/jpeg,image/webp,image/gif" onChange={handleCoverChange} />
-                        {coverPreview && (
+                        {coverPreview ? (
                           <div className="cover-preview-row">
                             <img className="cover-preview-img" src={coverPreview} alt="Üz qabığı önizləməsi" />
                             <div>
                               <span>Standart A4 ölçüsünə (420×594) uyğunlaşdırıldı</span>
-                              <button type="button" className="btn-secondary" onClick={clearCover}>Üz qabığını sil</button>
+                              <button type="button" className="btn-secondary" onClick={clearCover}>Seçilmiş üz qabığını sil</button>
                             </div>
                           </div>
-                        )}
+                        ) : editingDoc?.hasCover && !removeCover ? (
+                          <div className="cover-preview-row">
+                            <img className="cover-preview-img" src={coverUrl(editingDoc)} alt="Mövcud üz qabığı" />
+                            <div>
+                              <span>Mövcud üz qabığı</span>
+                              <button type="button" className="btn-secondary" onClick={() => setRemoveCover(true)}>Mövcud üz qabığını sil</button>
+                            </div>
+                          </div>
+                        ) : editingDoc?.hasCover && removeCover ? (
+                          <div className="cover-preview-row">
+                            <div>
+                              <span>Yadda saxlandıqda mövcud üz qabığı silinəcək.</span>
+                              <button type="button" className="btn-secondary" onClick={() => setRemoveCover(false)}>Silinməni ləğv et</button>
+                            </div>
+                          </div>
+                        ) : null}
                       </div>
                     </div>
-                    <button disabled={busy || (!isAdmin && !user?.institutionId)}>Kataloqa əlavə et</button>
+                    <div className="inline-actions">
+                      <button disabled={busy || (!isAdmin && !user?.institutionId)}>
+                        {editingDoc ? 'Dəyişiklikləri yadda saxla' : 'Kataloqa əlavə et'}
+                      </button>
+                      {editingDoc && (
+                        <button type="button" className="btn-secondary" onClick={resetDocForm}>Ləğv et</button>
+                      )}
+                    </div>
                   </form>
                 </section>
                 <section className="panel">
@@ -514,14 +591,17 @@ export function Admin() {
                       <li key={item.id} className="list-row">
                         <div className="doc-row-info">
                           {item.hasCover && (
-                            <img className="doc-thumb" src={'/api/cover/' + encodeURIComponent(item.id)} alt="" loading="lazy" />
+                            <img className="doc-thumb" src={coverUrl(item)} alt="" loading="lazy" />
                           )}
                           <div>
                             <a href={'/api/file/' + encodeURIComponent(item.id) + '?view=1'} target="_blank" rel="noopener">{item.title}</a>
                             <span>{[item.type, item.author, item.institution].filter(Boolean).join(' · ')}</span>
                           </div>
                         </div>
-                        <button type="button" className="btn-danger" disabled={busy} onClick={() => deleteDocument(item.id)}>Sil</button>
+                        <div className="inline-actions">
+                          <button type="button" className="btn-secondary" disabled={busy} onClick={() => startEditDoc(item)}>Redaktə et</button>
+                          <button type="button" className="btn-danger" disabled={busy} onClick={() => deleteDocument(item.id)}>Sil</button>
+                        </div>
                       </li>
                     ))}
                   </ul>
@@ -565,33 +645,45 @@ export function Admin() {
             {isAdmin && tab === 'users' && (
               <div className="columns">
                 <section className="panel">
-                  <h2>Yeni redaktor istifadəçi</h2>
+                  <div className="panel-head">
+                    <h2>{editingUser ? 'Redaktoru redaktə et' : 'Yeni redaktor istifadəçi'}</h2>
+                    {editingUser && (
+                      <button type="button" className="btn-secondary" onClick={() => setEditingUser(null)}>Ləğv et</button>
+                    )}
+                  </div>
                   {!institutions.length && (
                     <p className="warn-box">Redaktor yaratmaq üçün əvvəlcə &ldquo;Qurumlar&rdquo; bölməsindən ən azı bir qurum əlavə edin.</p>
                   )}
-                  <form onSubmit={submitUser}>
+                  <form key={editingUser?.id || 'new-user'} onSubmit={submitUser}>
                     <div className="fields">
                       <label>
                         Ad və soyad
-                        <input name="name" minLength={2} maxLength={150} required />
+                        <input name="name" minLength={2} maxLength={150} required defaultValue={editingUser?.name || ''} />
                       </label>
                       <label>
                         E-poçt
-                        <input name="email" type="email" maxLength={250} required />
+                        <input name="email" type="email" maxLength={250} required defaultValue={editingUser?.email || ''} />
                       </label>
                       <label>
-                        Şifrə (ən azı 8 simvol)
-                        <input name="password" type="password" minLength={8} maxLength={256} required />
+                        {editingUser ? 'Yeni şifrə (dəyişmirsinizsə boş qoyun)' : 'Şifrə (ən azı 8 simvol)'}
+                        <input name="password" type="password" minLength={8} maxLength={256} required={!editingUser} />
                       </label>
                       <label>
                         Təhkim olunan qurum
-                        <select name="institutionId" required defaultValue="">
+                        <select name="institutionId" required defaultValue={editingUser?.institutionId || ''}>
                           <option value="" disabled>Qurum seçin…</option>
                           {institutions.map(inst => <option key={inst.id} value={inst.id}>{inst.name}</option>)}
                         </select>
                       </label>
                     </div>
-                    <button disabled={busy || !institutions.length}>Redaktor əlavə et</button>
+                    <div className="inline-actions">
+                      <button disabled={busy || !institutions.length}>
+                        {editingUser ? 'Dəyişiklikləri yadda saxla' : 'Redaktor əlavə et'}
+                      </button>
+                      {editingUser && (
+                        <button type="button" className="btn-secondary" onClick={() => setEditingUser(null)}>Ləğv et</button>
+                      )}
+                    </div>
                   </form>
                 </section>
                 <section className="panel">
@@ -606,6 +698,14 @@ export function Admin() {
                             <span>{u.email} · {u.active ? 'Aktiv' : 'Deaktiv'}</span>
                           </div>
                           <div className="inline-actions">
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              disabled={busy}
+                              onClick={() => { setEditingUser(u); setStatus(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                            >
+                              Redaktə et
+                            </button>
                             <button
                               type="button"
                               className="btn-secondary"

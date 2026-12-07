@@ -104,6 +104,31 @@ export async function openStorage(env) {
         throw error;
       } finally { connection.release(); }
     },
+    async updateDocument(id, record, bytes = null, cover = null, removeCover = false) {
+      const connection = await pool.getConnection();
+      try {
+        await connection.beginTransaction();
+        await connection.execute('UPDATE library_documents SET metadata=? WHERE id=?', [JSON.stringify(record), id]);
+        if (bytes) {
+          await connection.execute('DELETE FROM library_file_chunks WHERE document_id=?', [id]);
+          for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+            await connection.execute('INSERT INTO library_file_chunks (document_id,chunk_number,contents) VALUES (?,?,?)',
+              [id, offset / chunkSize, bytes.subarray(offset, offset + chunkSize)]);
+          }
+        }
+        if (removeCover) {
+          await connection.execute('DELETE FROM library_covers WHERE document_id=?', [id]);
+        } else if (cover) {
+          await connection.execute('REPLACE INTO library_covers (document_id,mime,contents) VALUES (?,?,?)',
+            [id, cover.mime, cover.bytes]);
+        }
+        await connection.commit();
+        return record;
+      } catch (error) {
+        await connection.rollback();
+        throw error;
+      } finally { connection.release(); }
+    },
     async getCover(id) {
       const [rows] = await pool.execute('SELECT mime, contents FROM library_covers WHERE document_id=?', [id]);
       return rows[0] ? { mime: rows[0].mime, bytes: rows[0].contents } : null;
@@ -153,6 +178,8 @@ export async function openStorage(env) {
     async updateUser(id, patch) {
       const sets = [];
       const values = [];
+      if (patch.name !== undefined) { sets.push('name=?'); values.push(patch.name); }
+      if (patch.email !== undefined) { sets.push('email=?'); values.push(patch.email); }
       if (patch.institutionId !== undefined) { sets.push('institution_id=?'); values.push(patch.institutionId); }
       if (patch.active !== undefined) { sets.push('active=?'); values.push(patch.active ? 1 : 0); }
       if (patch.passwordHash !== undefined) { sets.push('password_hash=?'); values.push(patch.passwordHash); }
@@ -210,7 +237,10 @@ async function openLocalStorage() {
   const list = db.prepare('SELECT metadata FROM library_documents ORDER BY created DESC,id DESC');
   const get = db.prepare('SELECT metadata, contents FROM library_documents WHERE id=?');
   const add = db.prepare('INSERT INTO library_documents (id,created,metadata,contents) VALUES (?,?,?,?)');
-  const addCover = db.prepare('INSERT INTO library_covers (document_id,mime,contents) VALUES (?,?,?)');
+  const updateDocMeta = db.prepare('UPDATE library_documents SET metadata=? WHERE id=?');
+  const updateDocFull = db.prepare('UPDATE library_documents SET metadata=?, contents=? WHERE id=?');
+  const addCover = db.prepare('INSERT OR REPLACE INTO library_covers (document_id,mime,contents) VALUES (?,?,?)');
+  const delCover = db.prepare('DELETE FROM library_covers WHERE document_id=?');
   const getCoverStmt = db.prepare('SELECT mime, contents FROM library_covers WHERE document_id=?');
   const delDoc = db.prepare('DELETE FROM library_documents WHERE id=?');
 
@@ -245,6 +275,13 @@ async function openLocalStorage() {
       add.run(record.id, record.created, JSON.stringify(record), bytes);
       if (cover) addCover.run(record.id, cover.mime, cover.bytes);
     },
+    updateDocument(id, record, bytes = null, cover = null, removeCover = false) {
+      if (bytes) updateDocFull.run(JSON.stringify(record), bytes, id);
+      else updateDocMeta.run(JSON.stringify(record), id);
+      if (removeCover) delCover.run(id);
+      else if (cover) addCover.run(id, cover.mime, cover.bytes);
+      return record;
+    },
     getCover(id) {
       const row = getCoverStmt.get(id);
       return row ? { mime: row.mime, bytes: Buffer.from(row.contents) } : null;
@@ -267,6 +304,8 @@ async function openLocalStorage() {
     updateUser(id, patch) {
       const sets = [];
       const values = [];
+      if (patch.name !== undefined) { sets.push('name=?'); values.push(patch.name); }
+      if (patch.email !== undefined) { sets.push('email=?'); values.push(patch.email); }
       if (patch.institutionId !== undefined) { sets.push('institution_id=?'); values.push(patch.institutionId); }
       if (patch.active !== undefined) { sets.push('active=?'); values.push(patch.active ? 1 : 0); }
       if (patch.passwordHash !== undefined) { sets.push('password_hash=?'); values.push(patch.passwordHash); }
