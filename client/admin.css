@@ -48,5 +48,16 @@ li span{display:block;color:#5c6757;font-size:14px;margin-top:3px}
 .kind-tag{display:inline-block!important;margin:0 0 4px!important;font-size:12px!important;font-weight:700;padding:2px 8px;border-radius:12px;width:fit-content}
 .kind-tag.news{background:#e7efe8;color:#26472c}
 .kind-tag.notification{background:#f7ebd8;color:#6e4312}
+.combo-field{display:grid;gap:5px;position:relative;align-content:start}
+.combo-field>label{font-size:14px;font-weight:650}
+.combo-input{display:flex;align-items:stretch;border:1px solid #b8bdad;border-radius:6px;background:#fff;overflow:hidden}
+.combo-input:focus-within{outline:2px solid #344c35;outline-offset:1px}
+.combo-input input{border:0;border-radius:0;outline:none;flex:1}
+.combo-toggle{border:0;border-left:1px solid #ded7c8;border-radius:0;background:#f8f6ef;color:#263526;padding:0 11px;font-size:14px;flex-shrink:0}
+.combo-toggle:hover:not(:disabled){background:#efe5d5;opacity:1}
+.combo-menu{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:20;background:#fffcf6;border:1px solid #cbbba8;border-radius:8px;box-shadow:0 10px 24px #24170f26;padding:5px;max-height:220px;overflow-y:auto;display:grid;gap:2px}
+.combo-menu button{width:100%;text-align:left;background:transparent;color:#263526;border:0;border-radius:5px;padding:8px 10px;font-weight:500;font-size:14px}
+.combo-menu button:hover,.combo-menu button[aria-selected="true"]{background:#efe5d5;font-weight:650}
+.combo-empty{padding:9px 10px;font-size:13px;color:#5c6757}
 @media(max-width:860px){.columns{grid-template-columns:1fr}}
 @media(max-width:480px){.fields{grid-template-columns:1fr}.panel{padding:15px}h1{font-size:32px}}

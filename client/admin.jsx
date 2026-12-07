@@ -1,6 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { fields, kinds } from '../shared/catalog.js';
 import './admin.css';
+
+const normalize = value => String(value ?? '').toLocaleLowerCase('az').normalize('NFD')
+  .replace(/\p{M}/gu, '').replace(/ə/g, 'e').replace(/ı/g, 'i').trim();
 
 async function api(url, options) {
   const response = await fetch(url, options);
@@ -26,9 +29,12 @@ export function Admin() {
   const [users, setUsers] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
   const [selectedInstId, setSelectedInstId] = useState('');
+  const [institutionText, setInstitutionText] = useState('');
+  const [instMenuOpen, setInstMenuOpen] = useState(false);
   const [annFilter, setAnnFilter] = useState('all');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  const instBoxRef = useRef(null);
 
   const user = session?.user || null;
   const isAdmin = user?.role === 'admin';
@@ -61,6 +67,15 @@ export function Admin() {
       loadAll(user).catch(error => setStatus(error.message));
     }
   }, [session?.authenticated, user?.id]);
+
+  useEffect(() => {
+    if (!instMenuOpen) return;
+    const dismiss = event => {
+      if (instBoxRef.current && !instBoxRef.current.contains(event.target)) setInstMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [instMenuOpen]);
 
   async function login(event) {
     event.preventDefault();
@@ -100,6 +115,8 @@ export function Admin() {
       setStatus('Sənəd kataloqa əlavə edildi.');
       form.reset();
       setSelectedInstId('');
+      setInstitutionText('');
+      setInstMenuOpen(false);
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -333,22 +350,66 @@ export function Admin() {
                               </label>
                             );
                           }
+                          const needle = normalize(institutionText);
+                          const filteredInstitutions = needle
+                            ? institutions.filter(inst => normalize(inst.name).includes(needle))
+                            : institutions;
                           return (
-                            <React.Fragment key={key}>
-                              <label>
-                                {label} (siyahıdan)
-                                <select name="institutionId" value={selectedInstId} onChange={event => setSelectedInstId(event.target.value)}>
-                                  <option value="">Siyahıdan seçin (və ya əllə yazın)</option>
-                                  {institutions.map(inst => <option key={inst.id} value={inst.id}>{inst.name}</option>)}
-                                </select>
-                              </label>
-                              {!selectedInstId && (
-                                <label>
-                                  {label} (əlavə ad)
-                                  <input name="institution" maxLength={500} placeholder="Məs: Mərkəzi kitabxana" />
-                                </label>
+                            <div key={key} className="combo-field" ref={instBoxRef}>
+                              <label htmlFor="admin-institution-input">{label} (yazın və ya seçin)</label>
+                              <input type="hidden" name="institutionId" value={selectedInstId} />
+                              <div className="combo-input">
+                                <input
+                                  id="admin-institution-input"
+                                  name="institution"
+                                  maxLength={500}
+                                  autoComplete="off"
+                                  placeholder="Qurumun adını yazın və ya seçin…"
+                                  value={institutionText}
+                                  onFocus={() => setInstMenuOpen(true)}
+                                  onKeyDown={event => { if (event.key === 'Escape') setInstMenuOpen(false); }}
+                                  onChange={event => {
+                                    const nextText = event.target.value;
+                                    setInstitutionText(nextText);
+                                    const exact = institutions.find(inst => normalize(inst.name) === normalize(nextText));
+                                    setSelectedInstId(exact ? exact.id : '');
+                                    setInstMenuOpen(true);
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className="combo-toggle"
+                                  aria-label="Qurum siyahısını aç"
+                                  aria-expanded={instMenuOpen}
+                                  onClick={() => setInstMenuOpen(open => !open)}
+                                >
+                                  ▾
+                                </button>
+                              </div>
+                              {instMenuOpen && (
+                                <div className="combo-menu" role="listbox" aria-label="Qurumlar">
+                                  {filteredInstitutions.length ? filteredInstitutions.map(inst => (
+                                    <button
+                                      type="button"
+                                      role="option"
+                                      aria-selected={selectedInstId === inst.id}
+                                      key={inst.id}
+                                      onClick={() => {
+                                        setInstitutionText(inst.name);
+                                        setSelectedInstId(inst.id);
+                                        setInstMenuOpen(false);
+                                      }}
+                                    >
+                                      {inst.name}
+                                    </button>
+                                  )) : (
+                                    <div className="combo-empty">
+                                      {institutions.length ? 'Siyahıda uyğun qurum yoxdur — yazılan adla əlavə olunacaq.' : 'Hələ qurum əlavə edilməyib.'}
+                                    </div>
+                                  )}
+                                </div>
                               )}
-                            </React.Fragment>
+                            </div>
                           );
                         }
                         return (
