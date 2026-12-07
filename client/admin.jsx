@@ -9,70 +9,552 @@ async function api(url, options) {
   return data;
 }
 
+const formatDate = iso => {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleDateString('az-AZ', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  } catch {
+    return iso.slice(0, 10);
+  }
+};
+
 export function Admin() {
-  const [authenticated, setAuthenticated] = useState(null);
+  const [session, setSession] = useState(null);
+  const [tab, setTab] = useState('documents');
   const [records, setRecords] = useState([]);
+  const [institutions, setInstitutions] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [announcements, setAnnouncements] = useState([]);
+  const [selectedInstId, setSelectedInstId] = useState('');
+  const [annFilter, setAnnFilter] = useState('all');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
-  const load = async () => setRecords((await api('/api/documents')).records);
-  useEffect(() => {
-    api('/api/admin/session').then(({authenticated}) => setAuthenticated(authenticated))
-      .catch(() => { setAuthenticated(false); setStatus('Serverlə əlaqə qurulmadı.'); });
-  }, []);
-  useEffect(() => { if (authenticated) load().catch(error => setStatus(error.message)); }, [authenticated]);
 
-  async function submit(event, login) {
+  const user = session?.user || null;
+  const isAdmin = user?.role === 'admin';
+
+  async function loadAll(currentUser) {
+    const requests = [
+      api('/api/admin/documents').then(d => setRecords(d.records)),
+      api('/api/admin/institutions').then(d => setInstitutions(d.institutions))
+    ];
+    if (currentUser?.role === 'admin') {
+      requests.push(
+        api('/api/admin/users').then(d => setUsers(d.users)),
+        api('/api/announcements').then(d => setAnnouncements(d.items))
+      );
+    }
+    await Promise.all(requests);
+  }
+
+  useEffect(() => {
+    api('/api/admin/session')
+      .then(data => setSession({ authenticated: data.authenticated, user: data.user || null }))
+      .catch(() => {
+        setSession({ authenticated: false, user: null });
+        setStatus('Serverlə əlaqə qurulmadı.');
+      });
+  }, []);
+
+  useEffect(() => {
+    if (session?.authenticated && user) {
+      loadAll(user).catch(error => setStatus(error.message));
+    }
+  }, [session?.authenticated, user?.id]);
+
+  async function login(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
+    setBusy(true);
+    setStatus('');
+    try {
+      const result = await api('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+      });
+      setSession({ authenticated: true, user: result.user });
+      setTab('documents');
+      form.reset();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitDocument(event) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    if (!login && data.get('file').size > 20 * 1024 * 1024) {
+    if (data.get('file').size > 20 * 1024 * 1024) {
       setStatus('Fayl 20 MB-dan böyükdür.');
       return;
     }
     setBusy(true);
     setStatus('');
     try {
-      if (login) {
-        await api('/api/admin/login', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(data))});
-        setAuthenticated(true);
-      } else {
-        const result = await api('/api/admin/documents', {method:'POST',body:data});
-        setRecords(previous => [result, ...previous]);
-        setStatus('Sənəd kataloqa əlavə edildi.');
-      }
+      const result = await api('/api/admin/documents', { method: 'POST', body: data });
+      setRecords(previous => [result, ...previous]);
+      setStatus('Sənəd kataloqa əlavə edildi.');
       form.reset();
-    } catch (error) { setStatus(error.message); }
-    finally { setBusy(false); }
+      setSelectedInstId('');
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteDocument(id) {
+    if (!window.confirm('Bu sənədi kataloqdan silmək istəyirsiniz?')) return;
+    setBusy(true);
+    setStatus('');
+    try {
+      await api(`/api/admin/documents/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setRecords(previous => previous.filter(item => item.id !== id));
+      setStatus('Sənəd silindi.');
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitInstitution(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const name = new FormData(form).get('name');
+    setBusy(true);
+    setStatus('');
+    try {
+      const created = await api('/api/admin/institutions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name })
+      });
+      setInstitutions(previous => [...previous, created].sort((a, b) => a.name.localeCompare(b.name, 'az')));
+      setStatus('Qurum əlavə edildi.');
+      form.reset();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteInstitution(id) {
+    if (!window.confirm('Bu qurumu silmək istəyirsiniz?')) return;
+    setBusy(true);
+    setStatus('');
+    try {
+      await api(`/api/admin/institutions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setInstitutions(previous => previous.filter(item => item.id !== id));
+      setStatus('Qurum silindi.');
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitUser(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const payload = Object.fromEntries(new FormData(form));
+    setBusy(true);
+    setStatus('');
+    try {
+      const created = await api('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      setUsers(previous => [created, ...previous]);
+      setStatus('Redaktor istifadəçi yaradıldı.');
+      form.reset();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateUser(id, patch, message) {
+    setBusy(true);
+    setStatus('');
+    try {
+      const updated = await api(`/api/admin/users/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      });
+      setUsers(previous => previous.map(item => (item.id === id ? updated : item)));
+      setStatus(message);
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteUser(id) {
+    if (!window.confirm('Bu redaktor istifadəçini silmək istəyirsiniz?')) return;
+    setBusy(true);
+    setStatus('');
+    try {
+      await api(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setUsers(previous => previous.filter(item => item.id !== id));
+      setStatus('İstifadəçi silindi.');
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitAnnouncement(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const payload = Object.fromEntries(new FormData(form));
+    setBusy(true);
+    setStatus('');
+    try {
+      const created = await api('/api/admin/announcements', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      setAnnouncements(previous => [created, ...previous]);
+      setStatus(created.kind === 'news' ? 'Xəbər əlavə edildi.' : 'Bildiriş əlavə edildi.');
+      form.reset();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteAnnouncement(id) {
+    if (!window.confirm('Bu qeydi silmək istəyirsiniz?')) return;
+    setBusy(true);
+    setStatus('');
+    try {
+      await api(`/api/admin/announcements/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setAnnouncements(previous => previous.filter(item => item.id !== id));
+      setStatus('Qeyd silindi.');
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function logout() {
     try {
-      await api('/api/admin/logout', {method:'POST'});
-      setAuthenticated(false);
+      await api('/api/admin/logout', { method: 'POST' });
+      setSession({ authenticated: false, user: null });
       setStatus('');
-    } catch (error) { setStatus(error.message); }
+    } catch (error) {
+      setStatus(error.message);
+    }
   }
 
-  return <><header><div className="wrap"><a className="brand" href="/">Kitabxana</a><a className="back" href="/">Kataloqa qayıt</a></div></header>
-    <main className="wrap"><h1>Admin panel</h1>
-      {authenticated === null ? <p>Yüklənir…</p> : authenticated ? <div className="columns">
-        <section className="panel"><h2>Yeni sənəd</h2><form onSubmit={event => submit(event, false)}>
-          <div className="fields"><label>Sənəd növü<select name="type">{kinds.map(kind => <option key={kind}>{kind}</option>)}</select></label>
-            {Object.entries(fields).map(([key, label]) => key === 'summary'
-              ? <label key={key} className="wide">{label}<textarea name={key} maxLength={4000} /></label>
-              : <label key={key}>{key === 'title' ? 'Sənədin adı' : label}<input name={key} maxLength={500} required={key === 'title'} /></label>)}
-            <label className="wide">Fayl · maksimum 20 MB<input type="file" name="file" required /></label>
-          </div><p role="status">{status}</p><button disabled={busy}>Kataloqa əlavə et</button>
-        </form></section>
-        <section className="panel"><h2>Kataloqdakı sənədlər</h2><p>{records.length} sənəd</p><ul>{records.map(record => <li key={record.id}>
-          <a href={'/api/file/'+encodeURIComponent(record.id)+'?view=1'} target="_blank" rel="noopener">{record.title}</a>
-          <span>{[record.type, record.author].filter(Boolean).join(' · ')}</span>
-        </li>)}</ul><p><button onClick={logout}>Çıxış</button></p></section>
-      </div> : <section className="panel" style={{maxWidth:480}}><h2>Daxil olun</h2>
-        <form onSubmit={event => submit(event, true)}><div className="fields">
-          <label className="wide">E-poçt<input name="email" type="email" autoComplete="username" required /></label>
-          <label className="wide">Şifrə<input name="password" type="password" autoComplete="current-password" required /></label>
-        </div><p role="status">{status}</p><button disabled={busy}>Daxil ol</button></form>
-      </section>}
-    </main></>;
+  const visibleAnnouncements = announcements.filter(item => annFilter === 'all' || item.kind === annFilter);
+
+  return (
+    <>
+      <header>
+        <div className="wrap">
+          <a className="brand" href="/">Kitabxana</a>
+          <a className="back" href="/">Kataloqa qayıt</a>
+        </div>
+      </header>
+      <main className="wrap">
+        <div className="top-row">
+          <h1>{isAdmin ? 'Admin panel' : user ? 'Redaktor paneli' : 'Admin panel'}</h1>
+          {session?.authenticated && user && (
+            <div className="user-bar">
+              <span className="badge">{isAdmin ? 'Baş admin' : 'Redaktor'}</span>
+              <span>{user.name} ({user.email})</span>
+              {user.institutionName && <span className="badge inst">{user.institutionName}</span>}
+              <button type="button" className="btn-secondary" onClick={logout}>Çıxış</button>
+            </div>
+          )}
+        </div>
+
+        {session === null ? (
+          <p>Yüklənir…</p>
+        ) : session.authenticated ? (
+          <>
+            {isAdmin && (
+              <nav className="admin-tabs" aria-label="Panel bölmələri">
+                <button type="button" aria-pressed={tab === 'documents'} onClick={() => { setTab('documents'); setStatus(''); }}>
+                  Sənədlər ({records.length})
+                </button>
+                <button type="button" aria-pressed={tab === 'institutions'} onClick={() => { setTab('institutions'); setStatus(''); }}>
+                  Qurumlar ({institutions.length})
+                </button>
+                <button type="button" aria-pressed={tab === 'users'} onClick={() => { setTab('users'); setStatus(''); }}>
+                  Redaktorlar ({users.length})
+                </button>
+                <button type="button" aria-pressed={tab === 'announcements'} onClick={() => { setTab('announcements'); setStatus(''); }}>
+                  Xəbərlər və Bildirişlər ({announcements.length})
+                </button>
+              </nav>
+            )}
+
+            {status && <p className="status-banner" role="status">{status}</p>}
+
+            {(tab === 'documents' || !isAdmin) && (
+              <div className="columns">
+                <section className="panel">
+                  <h2>Yeni sənəd</h2>
+                  {!isAdmin && !user?.institutionId && (
+                    <p className="warn-box">Sizə qurum təhkim olunmayıb. Sənəd əlavə etmək üçün adminlə əlaqə saxlayın.</p>
+                  )}
+                  <form onSubmit={submitDocument}>
+                    <div className="fields">
+                      <label>
+                        Sənəd növü
+                        <select name="type">{kinds.map(kind => <option key={kind}>{kind}</option>)}</select>
+                      </label>
+                      {Object.entries(fields).map(([key, label]) => {
+                        if (key === 'summary') {
+                          return <label key={key} className="wide">{label}<textarea name={key} maxLength={4000} /></label>;
+                        }
+                        if (key === 'institution') {
+                          if (!isAdmin) {
+                            return (
+                              <label key={key}>
+                                {label} (təhkim olunmuş)
+                                <input value={user?.institutionName || 'Təyin edilməyib'} disabled readOnly />
+                              </label>
+                            );
+                          }
+                          return (
+                            <React.Fragment key={key}>
+                              <label>
+                                {label} (siyahıdan)
+                                <select name="institutionId" value={selectedInstId} onChange={event => setSelectedInstId(event.target.value)}>
+                                  <option value="">Siyahıdan seçin (və ya əllə yazın)</option>
+                                  {institutions.map(inst => <option key={inst.id} value={inst.id}>{inst.name}</option>)}
+                                </select>
+                              </label>
+                              {!selectedInstId && (
+                                <label>
+                                  {label} (əlavə ad)
+                                  <input name="institution" maxLength={500} placeholder="Məs: Mərkəzi kitabxana" />
+                                </label>
+                              )}
+                            </React.Fragment>
+                          );
+                        }
+                        return (
+                          <label key={key}>
+                            {key === 'title' ? 'Sənədin adı' : label}
+                            <input name={key} maxLength={500} required={key === 'title'} />
+                          </label>
+                        );
+                      })}
+                      <label className="wide">Fayl · maksimum 20 MB<input type="file" name="file" required /></label>
+                    </div>
+                    <button disabled={busy || (!isAdmin && !user?.institutionId)}>Kataloqa əlavə et</button>
+                  </form>
+                </section>
+                <section className="panel">
+                  <h2>{isAdmin ? 'Kataloqdakı sənədlər' : 'Qurumunuzun sənədləri'}</h2>
+                  <p className="muted-count">{records.length} sənəd</p>
+                  <ul>
+                    {records.map(item => (
+                      <li key={item.id} className="list-row">
+                        <div>
+                          <a href={'/api/file/' + encodeURIComponent(item.id) + '?view=1'} target="_blank" rel="noopener">{item.title}</a>
+                          <span>{[item.type, item.author, item.institution].filter(Boolean).join(' · ')}</span>
+                        </div>
+                        <button type="button" className="btn-danger" disabled={busy} onClick={() => deleteDocument(item.id)}>Sil</button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              </div>
+            )}
+
+            {isAdmin && tab === 'institutions' && (
+              <div className="columns">
+                <section className="panel">
+                  <h2>Yeni qurum</h2>
+                  <form onSubmit={submitInstitution}>
+                    <div className="fields">
+                      <label className="wide">
+                        Qurumun adı
+                        <input name="name" minLength={2} maxLength={200} placeholder="Məs: Aqrar Tədqiqatlar Mərkəzi" required />
+                      </label>
+                    </div>
+                    <button disabled={busy}>Qurum əlavə et</button>
+                  </form>
+                </section>
+                <section className="panel">
+                  <h2>Qurumlar siyahısı</h2>
+                  <p className="muted-count">{institutions.length} qurum</p>
+                  <ul>
+                    {institutions.map(inst => (
+                      <li key={inst.id} className="list-row">
+                        <div>
+                          <strong>{inst.name}</strong>
+                          <span>Əlavə edilib: {formatDate(inst.created)}</span>
+                        </div>
+                        <button type="button" className="btn-danger" disabled={busy} onClick={() => deleteInstitution(inst.id)}>Sil</button>
+                      </li>
+                    ))}
+                    {!institutions.length && <li className="muted-empty">Hələ qurum əlavə edilməyib.</li>}
+                  </ul>
+                </section>
+              </div>
+            )}
+
+            {isAdmin && tab === 'users' && (
+              <div className="columns">
+                <section className="panel">
+                  <h2>Yeni redaktor istifadəçi</h2>
+                  {!institutions.length && (
+                    <p className="warn-box">Redaktor yaratmaq üçün əvvəlcə &ldquo;Qurumlar&rdquo; bölməsindən ən azı bir qurum əlavə edin.</p>
+                  )}
+                  <form onSubmit={submitUser}>
+                    <div className="fields">
+                      <label>
+                        Ad və soyad
+                        <input name="name" minLength={2} maxLength={150} required />
+                      </label>
+                      <label>
+                        E-poçt
+                        <input name="email" type="email" maxLength={250} required />
+                      </label>
+                      <label>
+                        Şifrə (ən azı 8 simvol)
+                        <input name="password" type="password" minLength={8} maxLength={256} required />
+                      </label>
+                      <label>
+                        Təhkim olunan qurum
+                        <select name="institutionId" required defaultValue="">
+                          <option value="" disabled>Qurum seçin…</option>
+                          {institutions.map(inst => <option key={inst.id} value={inst.id}>{inst.name}</option>)}
+                        </select>
+                      </label>
+                    </div>
+                    <button disabled={busy || !institutions.length}>Redaktor əlavə et</button>
+                  </form>
+                </section>
+                <section className="panel">
+                  <h2>Redaktorlar</h2>
+                  <p className="muted-count">{users.length} istifadəçi</p>
+                  <ul>
+                    {users.map(u => (
+                      <li key={u.id} className="user-item">
+                        <div className="user-head">
+                          <div>
+                            <strong>{u.name}</strong>
+                            <span>{u.email} · {u.active ? 'Aktiv' : 'Deaktiv'}</span>
+                          </div>
+                          <div className="inline-actions">
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              disabled={busy}
+                              onClick={() => updateUser(u.id, { active: !u.active }, u.active ? 'İstifadəçi deaktiv edildi.' : 'İstifadəçi aktiv edildi.')}
+                            >
+                              {u.active ? 'Deaktiv et' : 'Aktiv et'}
+                            </button>
+                            <button type="button" className="btn-danger" disabled={busy} onClick={() => deleteUser(u.id)}>Sil</button>
+                          </div>
+                        </div>
+                        <label className="assign-row">
+                          Təhkim olunan qurum:
+                          <select
+                            value={u.institutionId || ''}
+                            disabled={busy || !institutions.length}
+                            onChange={event => updateUser(u.id, { institutionId: event.target.value }, 'Redaktorun qurumu yeniləndi.')}
+                          >
+                            {!u.institutionId && <option value="" disabled>Qurum seçin…</option>}
+                            {institutions.map(inst => <option key={inst.id} value={inst.id}>{inst.name}</option>)}
+                          </select>
+                        </label>
+                      </li>
+                    ))}
+                    {!users.length && <li className="muted-empty">Hələ redaktor istifadəçi yaradılmayıb.</li>}
+                  </ul>
+                </section>
+              </div>
+            )}
+
+            {isAdmin && tab === 'announcements' && (
+              <div className="columns">
+                <section className="panel">
+                  <h2>Yeni xəbər və ya bildiriş</h2>
+                  <form onSubmit={submitAnnouncement}>
+                    <div className="fields">
+                      <label className="wide">
+                        Növ
+                        <select name="kind" defaultValue="news">
+                          <option value="news">Xəbər</option>
+                          <option value="notification">Bildiriş</option>
+                        </select>
+                      </label>
+                      <label className="wide">
+                        Başlıq
+                        <input name="title" maxLength={250} required />
+                      </label>
+                      <label className="wide">
+                        Mətn
+                        <textarea name="body" maxLength={4000} required />
+                      </label>
+                    </div>
+                    <button disabled={busy}>Yayımla</button>
+                  </form>
+                </section>
+                <section className="panel">
+                  <h2>Paylaşılanlar</h2>
+                  <div className="filter-pills">
+                    <button type="button" aria-pressed={annFilter === 'all'} onClick={() => setAnnFilter('all')}>Hamısı ({announcements.length})</button>
+                    <button type="button" aria-pressed={annFilter === 'news'} onClick={() => setAnnFilter('news')}>
+                      Xəbərlər ({announcements.filter(i => i.kind === 'news').length})
+                    </button>
+                    <button type="button" aria-pressed={annFilter === 'notification'} onClick={() => setAnnFilter('notification')}>
+                      Bildirişlər ({announcements.filter(i => i.kind === 'notification').length})
+                    </button>
+                  </div>
+                  <ul>
+                    {visibleAnnouncements.map(item => (
+                      <li key={item.id} className="list-row">
+                        <div>
+                          <span className={`kind-tag ${item.kind}`}>{item.kind === 'news' ? 'Xəbər' : 'Bildiriş'} · {formatDate(item.created)}</span>
+                          <strong>{item.title}</strong>
+                          <span>{item.body}</span>
+                        </div>
+                        <button type="button" className="btn-danger" disabled={busy} onClick={() => deleteAnnouncement(item.id)}>Sil</button>
+                      </li>
+                    ))}
+                    {!visibleAnnouncements.length && <li className="muted-empty">Bu kateqoriyada qeyd yoxdur.</li>}
+                  </ul>
+                </section>
+              </div>
+            )}
+          </>
+        ) : (
+          <section className="panel" style={{ maxWidth: 480 }}>
+            <h2>Daxil olun</h2>
+            <form onSubmit={login}>
+              <div className="fields">
+                <label className="wide">E-poçt<input name="email" type="email" autoComplete="username" required /></label>
+                <label className="wide">Şifrə<input name="password" type="password" autoComplete="current-password" required /></label>
+              </div>
+              <p role="status">{status}</p>
+              <button disabled={busy}>Daxil ol</button>
+            </form>
+          </section>
+        )}
+      </main>
+    </>
+  );
 }
