@@ -13,7 +13,7 @@ export function configureAuth(app, env) {
   const secret = env.SESSION_SECRET;
   const invalid = [
     !email && 'ADMIN_EMAIL',
-    (!password || password.length < 12) && 'ADMIN_PASSWORD (>=12 chars)',
+    (!password || password.length < 8) && 'ADMIN_PASSWORD (>=8 chars)',
     (!secret || secret.length < 32) && 'SESSION_SECRET (>=32 chars)'
   ].filter(Boolean);
   if (invalid.length) {
