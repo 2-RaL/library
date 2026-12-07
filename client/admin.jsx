@@ -5,6 +5,37 @@ import './admin.css';
 const normalize = value => String(value ?? '').toLocaleLowerCase('az').normalize('NFD')
   .replace(/\p{M}/gu, '').replace(/ə/g, 'e').replace(/ı/g, 'i').trim();
 
+const COVER_WIDTH = 420;
+const COVER_HEIGHT = 594;
+
+async function fitA4Cover(file) {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = COVER_WIDTH;
+    canvas.height = COVER_HEIGHT;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#f8f6ef';
+    ctx.fillRect(0, 0, COVER_WIDTH, COVER_HEIGHT);
+    const scale = Math.max(COVER_WIDTH / bitmap.width, COVER_HEIGHT / bitmap.height);
+    const drawW = bitmap.width * scale;
+    const drawH = bitmap.height * scale;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, (COVER_WIDTH - drawW) / 2, (COVER_HEIGHT - drawH) / 2, drawW, drawH);
+    const blob = await new Promise(resolve => {
+      canvas.toBlob(b => {
+        if (b) return resolve(b);
+        canvas.toBlob(resolve, 'image/jpeg', 0.88);
+      }, 'image/webp', 0.88);
+    });
+    if (!blob) throw new Error('Üz qabığı şəkli emal edilə bilmədi.');
+    return new File([blob], blob.type === 'image/jpeg' ? 'cover.jpg' : 'cover.webp', { type: blob.type });
+  } finally {
+    bitmap.close();
+  }
+}
+
 async function api(url, options) {
   const response = await fetch(url, options);
   const data = await response.json();
@@ -32,10 +63,13 @@ export function Admin() {
   const [institutionText, setInstitutionText] = useState('');
   const [instMenuOpen, setInstMenuOpen] = useState(false);
   const [docType, setDocType] = useState(kinds[0]);
+  const [coverFile, setCoverFile] = useState(null);
+  const [coverPreview, setCoverPreview] = useState('');
   const [annFilter, setAnnFilter] = useState('all');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const instBoxRef = useRef(null);
+  const coverInputRef = useRef(null);
 
   const user = session?.user || null;
   const isAdmin = user?.role === 'admin';
@@ -100,6 +134,33 @@ export function Admin() {
     }
   }
 
+  useEffect(() => () => {
+    if (coverPreview) URL.revokeObjectURL(coverPreview);
+  }, [coverPreview]);
+
+  function clearCover() {
+    setCoverFile(null);
+    setCoverPreview('');
+    if (coverInputRef.current) coverInputRef.current.value = '';
+  }
+
+  async function handleCoverChange(event) {
+    const raw = event.target.files?.[0];
+    if (!raw) {
+      clearCover();
+      return;
+    }
+    setStatus('');
+    try {
+      const fitted = await fitA4Cover(raw);
+      setCoverFile(fitted);
+      setCoverPreview(URL.createObjectURL(fitted));
+    } catch {
+      clearCover();
+      setStatus('Üz qabığı şəkli oxuna bilmədi. PNG, JPG və ya WebP seçin.');
+    }
+  }
+
   async function submitDocument(event) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -108,6 +169,8 @@ export function Admin() {
       setStatus('Fayl 20 MB-dan böyükdür.');
       return;
     }
+    data.delete('cover');
+    if (coverFile) data.set('cover', coverFile, coverFile.name);
     setBusy(true);
     setStatus('');
     try {
@@ -119,6 +182,7 @@ export function Admin() {
       setSelectedInstId('');
       setInstitutionText('');
       setInstMenuOpen(false);
+      clearCover();
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -425,6 +489,19 @@ export function Admin() {
                         );
                       })}
                       <label className="wide">Fayl · maksimum 20 MB<input type="file" name="file" required /></label>
+                      <div className="wide cover-upload">
+                        <label htmlFor="admin-cover-input">Üz qabığı · şaquli A4 (avtomatik uyğunlaşdırılır, istəyə bağlı)</label>
+                        <input id="admin-cover-input" ref={coverInputRef} type="file" name="cover" accept="image/png,image/jpeg,image/webp,image/gif" onChange={handleCoverChange} />
+                        {coverPreview && (
+                          <div className="cover-preview-row">
+                            <img className="cover-preview-img" src={coverPreview} alt="Üz qabığı önizləməsi" />
+                            <div>
+                              <span>Standart A4 ölçüsünə (420×594) uyğunlaşdırıldı</span>
+                              <button type="button" className="btn-secondary" onClick={clearCover}>Üz qabığını sil</button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
                     <button disabled={busy || (!isAdmin && !user?.institutionId)}>Kataloqa əlavə et</button>
                   </form>
@@ -435,9 +512,14 @@ export function Admin() {
                   <ul>
                     {records.map(item => (
                       <li key={item.id} className="list-row">
-                        <div>
-                          <a href={'/api/file/' + encodeURIComponent(item.id) + '?view=1'} target="_blank" rel="noopener">{item.title}</a>
-                          <span>{[item.type, item.author, item.institution].filter(Boolean).join(' · ')}</span>
+                        <div className="doc-row-info">
+                          {item.hasCover && (
+                            <img className="doc-thumb" src={'/api/cover/' + encodeURIComponent(item.id)} alt="" loading="lazy" />
+                          )}
+                          <div>
+                            <a href={'/api/file/' + encodeURIComponent(item.id) + '?view=1'} target="_blank" rel="noopener">{item.title}</a>
+                            <span>{[item.type, item.author, item.institution].filter(Boolean).join(' · ')}</span>
+                          </div>
                         </div>
                         <button type="button" className="btn-danger" disabled={busy} onClick={() => deleteDocument(item.id)}>Sil</button>
                       </li>

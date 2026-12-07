@@ -45,6 +45,10 @@ export async function openStorage(env) {
     PRIMARY KEY (document_id, chunk_number),
     FOREIGN KEY (document_id) REFERENCES library_documents(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS library_covers (
+    document_id CHAR(36) NOT NULL PRIMARY KEY, mime VARCHAR(64) NOT NULL, contents MEDIUMBLOB NOT NULL,
+    FOREIGN KEY (document_id) REFERENCES library_documents(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
   await pool.query(`CREATE TABLE IF NOT EXISTS library_institutions (
     id CHAR(36) NOT NULL PRIMARY KEY, name VARCHAR(255) NOT NULL,
     created CHAR(24) NOT NULL, UNIQUE KEY uniq_institution_name (name)
@@ -80,7 +84,7 @@ export async function openStorage(env) {
       const [chunks] = await pool.execute('SELECT contents FROM library_file_chunks WHERE document_id=? ORDER BY chunk_number', [id]);
       return { record: JSON.parse(records[0].metadata), bytes: Buffer.concat(chunks.map(chunk => chunk.contents)) };
     },
-    async add(record, bytes) {
+    async add(record, bytes, cover = null) {
       const connection = await pool.getConnection();
       try {
         await connection.beginTransaction();
@@ -90,11 +94,19 @@ export async function openStorage(env) {
           await connection.execute('INSERT INTO library_file_chunks (document_id,chunk_number,contents) VALUES (?,?,?)',
             [record.id, offset / chunkSize, bytes.subarray(offset, offset + chunkSize)]);
         }
+        if (cover) {
+          await connection.execute('INSERT INTO library_covers (document_id,mime,contents) VALUES (?,?,?)',
+            [record.id, cover.mime, cover.bytes]);
+        }
         await connection.commit();
       } catch (error) {
         await connection.rollback();
         throw error;
       } finally { connection.release(); }
+    },
+    async getCover(id) {
+      const [rows] = await pool.execute('SELECT mime, contents FROM library_covers WHERE document_id=?', [id]);
+      return rows[0] ? { mime: rows[0].mime, bytes: rows[0].contents } : null;
     },
     async deleteDocument(id) {
       const [result] = await pool.execute('DELETE FROM library_documents WHERE id=?', [id]);
@@ -178,6 +190,10 @@ async function openLocalStorage() {
   db.exec(`CREATE TABLE IF NOT EXISTS library_documents (
     id TEXT PRIMARY KEY, created TEXT NOT NULL, metadata TEXT NOT NULL, contents BLOB NOT NULL
   )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS library_covers (
+    document_id TEXT PRIMARY KEY REFERENCES library_documents(id) ON DELETE CASCADE,
+    mime TEXT NOT NULL, contents BLOB NOT NULL
+  )`);
   db.exec(`CREATE TABLE IF NOT EXISTS library_institutions (
     id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, created TEXT NOT NULL
   )`);
@@ -194,6 +210,8 @@ async function openLocalStorage() {
   const list = db.prepare('SELECT metadata FROM library_documents ORDER BY created DESC,id DESC');
   const get = db.prepare('SELECT metadata, contents FROM library_documents WHERE id=?');
   const add = db.prepare('INSERT INTO library_documents (id,created,metadata,contents) VALUES (?,?,?,?)');
+  const addCover = db.prepare('INSERT INTO library_covers (document_id,mime,contents) VALUES (?,?,?)');
+  const getCoverStmt = db.prepare('SELECT mime, contents FROM library_covers WHERE document_id=?');
   const delDoc = db.prepare('DELETE FROM library_documents WHERE id=?');
 
   const listInst = db.prepare('SELECT id, name, created FROM library_institutions ORDER BY name ASC');
@@ -223,7 +241,14 @@ async function openLocalStorage() {
       const entry = get.get(id);
       return entry ? { record: JSON.parse(entry.metadata), bytes: Buffer.from(entry.contents) } : null;
     },
-    add: (record, bytes) => add.run(record.id, record.created, JSON.stringify(record), bytes),
+    add(record, bytes, cover = null) {
+      add.run(record.id, record.created, JSON.stringify(record), bytes);
+      if (cover) addCover.run(record.id, cover.mime, cover.bytes);
+    },
+    getCover(id) {
+      const row = getCoverStmt.get(id);
+      return row ? { mime: row.mime, bytes: Buffer.from(row.contents) } : null;
+    },
     deleteDocument: id => delDoc.run(id).changes > 0,
     listInstitutions: () => listInst.all(),
     getInstitution: id => getInst.get(id) || null,

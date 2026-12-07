@@ -13,9 +13,19 @@ else if (existsSync('.env')) process.loadEnvFile('.env');
 
 const app = express();
 const maxFile = 20 * 1024 * 1024;
+const maxCover = 5 * 1024 * 1024;
 const dist = fileURLToPath(new URL('./dist/', import.meta.url));
 const uuidPattern = /^[a-f0-9-]{36}$/u;
 const isDuplicateError = error => error?.code === 'ER_DUP_ENTRY' || error?.code === 'ERR_SQLITE_ERROR' || String(error?.message).includes('UNIQUE');
+
+function detectImageMime(bytes) {
+  if (bytes.length < 12) return null;
+  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.subarray(0, 4).equals(Buffer.from('GIF8'))) return 'image/gif';
+  if (bytes.subarray(0, 4).equals(Buffer.from('RIFF')) && bytes.subarray(8, 12).equals(Buffer.from('WEBP'))) return 'image/webp';
+  return null;
+}
 
 app.disable('x-powered-by');
 if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
@@ -63,7 +73,7 @@ app.get('/api/admin/documents', auth.requireAuth, async (req, res) => {
 });
 
 app.post('/api/admin/documents', auth.sameOrigin, auth.requireAuth,
-  express.raw({ type: 'multipart/form-data', limit: maxFile + 65536 }),
+  express.raw({ type: 'multipart/form-data', limit: maxFile + maxCover + 65536 }),
   async (req, res) => {
     if (req.authUser.role === 'editor' && (!req.authUser.institutionId || !req.authUser.institutionName)) {
       return res.status(403).json({ error: 'Sizə qurum təhkim olunmayıb.' });
@@ -115,7 +125,23 @@ app.post('/api/admin/documents', auth.sameOrigin, auth.requireAuth,
     const bytes = Buffer.from(await file.arrayBuffer());
     record.filename = [...file.name].slice(0, 160).join('').toWellFormed();
     record.isPdf = bytes.subarray(0, 5).equals(Buffer.from('%PDF-'));
-    await storage.add(record, bytes);
+
+    let cover = null;
+    const coverFile = data.get('cover');
+    if (coverFile instanceof File && coverFile.size > 0) {
+      if (coverFile.size > maxCover) {
+        return res.status(413).json({ error: 'Üz qabığı şəkli 5 MB-dan böyükdür.' });
+      }
+      const coverBytes = Buffer.from(await coverFile.arrayBuffer());
+      const coverMime = detectImageMime(coverBytes);
+      if (!coverMime) {
+        return res.status(400).json({ error: 'Üz qabığı yalnız PNG, JPG, WebP və ya GIF ola bilər.' });
+      }
+      cover = { mime: coverMime, bytes: coverBytes };
+      record.hasCover = true;
+    }
+
+    await storage.add(record, bytes, cover);
     res.status(201).json(record);
   }
 );
@@ -269,6 +295,17 @@ app.delete('/api/admin/announcements/:id', auth.sameOrigin, auth.requireAdmin, a
   const deleted = await storage.deleteAnnouncement(id);
   if (!deleted) return res.status(404).json({ error: 'Qeyd tapılmadı.' });
   res.json({ ok: true });
+});
+
+app.get('/api/cover/:id', async (req, res) => {
+  const { id } = req.params;
+  const storage = await getStorage();
+  const cover = uuidPattern.test(id) ? await storage.getCover(id) : null;
+  if (!cover) return res.status(404).json({ error: 'Üz qabığı tapılmadı.' });
+  res.set({
+    'Content-Type': cover.mime,
+    'Cache-Control': 'public, max-age=31536000, immutable'
+  }).send(cover.bytes);
 });
 
 app.get('/api/file/:id', async (req, res) => {
