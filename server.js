@@ -1,10 +1,15 @@
 import express from 'express';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { fields, kinds } from './shared/catalog.js';
 import { openStorage } from './server/storage.js';
 import { configureAuth } from './server/auth.js';
 import { previewDocument, rasterTypes } from './server/preview.js';
+
+const envPath = fileURLToPath(new URL('./.env', import.meta.url));
+if (existsSync(envPath)) process.loadEnvFile(envPath);
+else if (existsSync('.env')) process.loadEnvFile('.env');
 
 const app = express();
 const maxFile = 20 * 1024 * 1024;

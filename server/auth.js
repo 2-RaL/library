@@ -11,8 +11,13 @@ export function configureAuth(app, env) {
   const email = env.ADMIN_EMAIL?.trim().toLowerCase();
   const password = env.ADMIN_PASSWORD;
   const secret = env.SESSION_SECRET;
-  if (!email || !password || password.length < 12 || !secret || secret.length < 32) {
-    throw new Error('Set ADMIN_EMAIL, ADMIN_PASSWORD (at least 12 characters) and SESSION_SECRET (at least 32 characters).');
+  const invalid = [
+    !email && 'ADMIN_EMAIL',
+    (!password || password.length < 12) && 'ADMIN_PASSWORD (>=12 chars)',
+    (!secret || secret.length < 32) && 'SESSION_SECRET (>=32 chars)'
+  ].filter(Boolean);
+  if (invalid.length) {
+    throw new Error(`Set valid ${invalid.join(', ')}.`);
   }
   if (production && (!env.APP_ORIGIN || !origin.startsWith('https://'))) throw new Error('Set APP_ORIGIN to the HTTPS site origin.');
   const salt = randomBytes(16);
