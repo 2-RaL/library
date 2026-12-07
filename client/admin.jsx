@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { fields, isFieldHiddenForKind, kinds } from '../shared/catalog.js';
-import { extractAutoCover, fitA4Cover } from './cover.js';
+import { fitA4Cover, inspectDocumentFile } from './cover.js';
 import './admin.css';
 
 const normalize = value => String(value ?? '').toLocaleLowerCase('az').normalize('NFD')
   .replace(/\p{M}/gu, '').replace(/ə/g, 'e').replace(/ı/g, 'i').trim();
+
+const emptyDocValues = () => Object.fromEntries(Object.keys(fields).map(key => [key, '']));
 
 const coverUrl = item => '/api/cover/' + encodeURIComponent(item.id) + (item.coverVersion ? '?v=' + item.coverVersion : '');
 
@@ -35,6 +37,8 @@ export function Admin() {
   const [institutionText, setInstitutionText] = useState('');
   const [instMenuOpen, setInstMenuOpen] = useState(false);
   const [docType, setDocType] = useState(kinds[0]);
+  const [docValues, setDocValues] = useState(emptyDocValues);
+  const [touchedFields, setTouchedFields] = useState({});
   const [autoCover, setAutoCover] = useState(true);
   const [coverFile, setCoverFile] = useState(null);
   const [coverPreview, setCoverPreview] = useState('');
@@ -127,9 +131,16 @@ export function Admin() {
     if (coverInputRef.current) coverInputRef.current.value = '';
   }
 
+  function updateDocField(key, value) {
+    setDocValues(prev => ({ ...prev, [key]: value }));
+    setTouchedFields(prev => ({ ...prev, [key]: true }));
+  }
+
   function resetDocForm() {
     setEditingDoc(null);
     setDocType(kinds[0]);
+    setDocValues(emptyDocValues());
+    setTouchedFields({});
     setAutoCover(true);
     setSelectedInstId('');
     setInstitutionText('');
@@ -139,8 +150,16 @@ export function Admin() {
   }
 
   function startEditDoc(item) {
+    const nextValues = emptyDocValues();
+    const touched = {};
+    for (const key of Object.keys(fields)) {
+      nextValues[key] = item[key] || '';
+      touched[key] = true;
+    }
     setEditingDoc(item);
     setDocType(item.type || kinds[0]);
+    setDocValues(nextValues);
+    setTouchedFields(touched);
     setAutoCover(false);
     setSelectedInstId(item.institutionId || '');
     setInstitutionText(item.institution || '');
@@ -151,21 +170,47 @@ export function Admin() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  async function runAutoCover(docFile) {
+  async function runFileInspection(docFile, { extractCover, extractMeta }) {
     const jobId = ++coverJobRef.current;
     setCoverBusy(true);
     try {
-      const extracted = await extractAutoCover(docFile);
-      if (coverJobRef.current !== jobId || !extracted) return;
-      setCoverFile(extracted);
-      setCoverPreview(URL.createObjectURL(extracted));
-      setCoverSource('auto');
-      setRemoveCover(false);
-    } catch (error) {
-      console.error('Auto cover error:', error);
+      const { cover, metadata } = await inspectDocumentFile(docFile, { needCover: extractCover, institutions });
       if (coverJobRef.current !== jobId) return;
-      if (coverSource === 'auto') clearCover();
-      setStatus('1-ci səhifədən avtomatik üz qabığı çıxarıla bilmədi; istəsəniz şəkli əllə seçin.');
+      if (extractCover && cover) {
+        setCoverFile(cover);
+        setCoverPreview(URL.createObjectURL(cover));
+        setCoverSource('auto');
+        setRemoveCover(false);
+      }
+      if (extractMeta && metadata) {
+        let filledAny = false;
+        setDocValues(prev => {
+          const next = { ...prev };
+          for (const key of Object.keys(fields)) {
+            if (key === 'institution') continue;
+            if (!touchedFields[key] && metadata[key]) {
+              next[key] = metadata[key];
+              filledAny = true;
+            }
+          }
+          return next;
+        });
+        if (isAdmin && !touchedFields.institution && metadata.institution) {
+          setInstitutionText(metadata.institution);
+          setSelectedInstId(metadata.institutionId || '');
+          filledAny = true;
+        }
+        if (filledAny) {
+          setStatus('Fayldan məlumatlar avtomatik dolduruldu; istənilən sahəni əllə düzəldə bilərsiniz.');
+        }
+      }
+    } catch (error) {
+      console.error('File inspect error:', error);
+      if (coverJobRef.current !== jobId) return;
+      if (extractCover && coverSource === 'auto') clearCover();
+      if (extractCover) {
+        setStatus('1-ci səhifədən avtomatik üz qabığı çıxarıla bilmədi; istəsəniz şəkli əllə seçin.');
+      }
     } finally {
       if (coverJobRef.current === jobId) setCoverBusy(false);
     }
@@ -177,9 +222,10 @@ export function Admin() {
       if (coverSource === 'auto') clearCover();
       return;
     }
-    if (autoCover && coverSource !== 'manual') {
-      runAutoCover(docFile);
-    }
+    runFileInspection(docFile, {
+      extractCover: autoCover && coverSource !== 'manual',
+      extractMeta: !editingDoc
+    });
   }
 
   function handleAutoCoverToggle(event) {
@@ -188,7 +234,7 @@ export function Admin() {
     if (checked) {
       const docFile = docInputRef.current?.files?.[0];
       if (docFile && coverSource !== 'manual') {
-        runAutoCover(docFile);
+        runFileInspection(docFile, { extractCover: true, extractMeta: false });
       }
     } else {
       coverJobRef.current += 1;
@@ -202,7 +248,7 @@ export function Admin() {
     if (!raw) {
       clearCover();
       const docFile = docInputRef.current?.files?.[0];
-      if (autoCover && docFile) runAutoCover(docFile);
+      if (autoCover && docFile) runFileInspection(docFile, { extractCover: true, extractMeta: false });
       return;
     }
     coverJobRef.current += 1;
@@ -492,7 +538,17 @@ export function Admin() {
                       {Object.entries(fields).map(([key, label]) => {
                         if (isFieldHiddenForKind(docType, key)) return null;
                         if (key === 'summary') {
-                          return <label key={key} className="wide">{label}<textarea name={key} maxLength={4000} defaultValue={editingDoc?.[key] || ''} /></label>;
+                          return (
+                            <label key={key} className="wide">
+                              {label}
+                              <textarea
+                                name={key}
+                                maxLength={4000}
+                                value={docValues[key]}
+                                onChange={event => updateDocField(key, event.target.value)}
+                              />
+                            </label>
+                          );
                         }
                         if (key === 'institution') {
                           if (!isAdmin) {
@@ -524,6 +580,7 @@ export function Admin() {
                                   onChange={event => {
                                     const nextText = event.target.value;
                                     setInstitutionText(nextText);
+                                    setTouchedFields(prev => ({ ...prev, institution: true }));
                                     const exact = institutions.find(inst => normalize(inst.name) === normalize(nextText));
                                     setSelectedInstId(exact ? exact.id : '');
                                     setInstMenuOpen(true);
@@ -550,6 +607,7 @@ export function Admin() {
                                       onClick={() => {
                                         setInstitutionText(inst.name);
                                         setSelectedInstId(inst.id);
+                                        setTouchedFields(prev => ({ ...prev, institution: true }));
                                         setInstMenuOpen(false);
                                       }}
                                     >
@@ -570,11 +628,12 @@ export function Admin() {
                             {key === 'title' ? 'Sənədin adı' : label}
                             <input
                               name={key}
-                              maxLength={key === 'year' ? 20 : 500}
+                              maxLength={key === 'year' || key === 'issn' ? 24 : 500}
                               inputMode={key === 'year' ? 'numeric' : undefined}
-                              placeholder={key === 'year' ? 'Məs: 2025' : undefined}
+                              placeholder={key === 'year' ? 'Məs: 2025' : key === 'issn' ? 'Məs: 2708-1234' : undefined}
                               required={key === 'title'}
-                              defaultValue={editingDoc?.[key] || ''}
+                              value={docValues[key]}
+                              onChange={event => updateDocField(key, event.target.value)}
                             />
                           </label>
                         );
@@ -590,7 +649,7 @@ export function Admin() {
                           <span>Avtomatik üz qabığı (sənədin 1-ci səhifəsindən)</span>
                         </label>
                         <input id="admin-cover-input" ref={coverInputRef} type="file" name="cover" accept="image/png,image/jpeg,image/webp,image/gif" onChange={handleCoverChange} />
-                        {coverBusy && <p className="cover-busy">1-ci səhifədən avtomatik üz qabığı hazırlanır…</p>}
+                        {coverBusy && <p className="cover-busy">Fayl oxunur və avtomatik doldurulur…</p>}
                         {coverPreview ? (
                           <div className="cover-preview-row">
                             <img className="cover-preview-img" src={coverPreview} alt="Üz qabığı önizləməsi" />
@@ -643,7 +702,7 @@ export function Admin() {
                           )}
                           <div>
                             <a href={'/api/file/' + encodeURIComponent(item.id) + '?view=1'} target="_blank" rel="noopener">{item.title}</a>
-                            <span>{[item.type, item.year, item.author, item.institution].filter(Boolean).join(' · ')}</span>
+                            <span>{[item.type, item.year, item.issn ? `ISSN ${item.issn}` : '', item.author, item.institution].filter(Boolean).join(' · ')}</span>
                           </div>
                         </div>
                         <div className="inline-actions">
