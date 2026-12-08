@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { fields, isFieldHiddenForKind, kinds } from '../shared/catalog.js';
 import { fitA4Cover, inspectDocumentFile } from './cover.js';
-import { startLoading } from './loader.jsx';
 import './admin.css';
 
 const normalize = value => String(value ?? '').toLocaleLowerCase('az').normalize('NFD')
@@ -83,11 +82,6 @@ export function Admin() {
   }, []);
 
   useEffect(() => {
-    if (session !== null) return;
-    return startLoading({ immediate: true, title: 'Səhifələr vərəqlənir...', subtitle: 'Admin panel hazırlanır' });
-  }, [session]);
-
-  useEffect(() => {
     if (session?.authenticated && user) {
       loadAll(user).catch(error => setStatus(error.message));
     }
@@ -102,16 +96,14 @@ export function Admin() {
     return () => document.removeEventListener('pointerdown', dismiss);
   }, [instMenuOpen]);
 
-  async function runAction(title, subtitle, fn) {
+  async function runAction(_title, _subtitle, fn) {
     setBusy(true);
     setStatus('');
-    const stopLoader = startLoading({ immediate: true, title, subtitle });
     try {
       await fn();
     } catch (error) {
       setStatus(error.message);
     } finally {
-      stopLoader();
       setBusy(false);
     }
   }
@@ -187,7 +179,6 @@ export function Admin() {
   async function runFileInspection(docFile, { extractCover, extractMeta }) {
     const jobId = ++coverJobRef.current;
     setCoverBusy(true);
-    const stopLoader = startLoading({ immediate: true, title: 'Sənəd oxunur...', subtitle: 'Üz qabığı və məlumatlar hazırlanır' });
     try {
       const { cover, metadata } = await inspectDocumentFile(docFile, { needCover: extractCover, institutions });
       if (coverJobRef.current !== jobId) return;
@@ -227,7 +218,6 @@ export function Admin() {
         setStatus('1-ci səhifədən avtomatik üz qabığı çıxarıla bilmədi; istəsəniz şəkli əllə seçin.');
       }
     } finally {
-      stopLoader();
       if (coverJobRef.current === jobId) setCoverBusy(false);
     }
   }
