@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { fields, isFieldHiddenForKind, kinds } from '../shared/catalog.js';
 import { fitA4Cover, inspectDocumentFile } from './cover.js';
+import { startLoading } from './loader.jsx';
 import './admin.css';
 
 const normalize = value => String(value ?? '').toLocaleLowerCase('az').normalize('NFD')
@@ -82,6 +83,11 @@ export function Admin() {
   }, []);
 
   useEffect(() => {
+    if (session !== null) return;
+    return startLoading({ immediate: true, title: 'Səhifələr vərəqlənir...', subtitle: 'Admin panel hazırlanır' });
+  }, [session]);
+
+  useEffect(() => {
     if (session?.authenticated && user) {
       loadAll(user).catch(error => setStatus(error.message));
     }
@@ -96,13 +102,25 @@ export function Admin() {
     return () => document.removeEventListener('pointerdown', dismiss);
   }, [instMenuOpen]);
 
+  async function runAction(title, subtitle, fn) {
+    setBusy(true);
+    setStatus('');
+    const stopLoader = startLoading({ immediate: true, title, subtitle });
+    try {
+      await fn();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      stopLoader();
+      setBusy(false);
+    }
+  }
+
   async function login(event) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
-    setBusy(true);
-    setStatus('');
-    try {
+    await runAction('Daxil olunur...', 'Sessiya yoxlanılır', async () => {
       const result = await api('/api/admin/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -111,11 +129,7 @@ export function Admin() {
       setSession({ authenticated: true, user: result.user });
       setTab('documents');
       form.reset();
-    } catch (error) {
-      setStatus(error.message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   useEffect(() => () => {
@@ -173,6 +187,7 @@ export function Admin() {
   async function runFileInspection(docFile, { extractCover, extractMeta }) {
     const jobId = ++coverJobRef.current;
     setCoverBusy(true);
+    const stopLoader = startLoading({ immediate: true, title: 'Sənəd oxunur...', subtitle: 'Üz qabığı və məlumatlar hazırlanır' });
     try {
       const { cover, metadata } = await inspectDocumentFile(docFile, { needCover: extractCover, institutions });
       if (coverJobRef.current !== jobId) return;
@@ -212,6 +227,7 @@ export function Admin() {
         setStatus('1-ci səhifədən avtomatik üz qabığı çıxarıla bilmədi; istəsəniz şəkli əllə seçin.');
       }
     } finally {
+      stopLoader();
       if (coverJobRef.current === jobId) setCoverBusy(false);
     }
   }
@@ -278,51 +294,41 @@ export function Admin() {
     data.delete('cover');
     if (coverFile) data.set('cover', coverFile, coverFile.name);
     if (editingDoc && removeCover && !coverFile) data.set('removeCover', '1');
-    setBusy(true);
-    setStatus('');
-    try {
-      if (editingDoc) {
-        const updated = await api(`/api/admin/documents/${encodeURIComponent(editingDoc.id)}`, { method: 'PUT', body: data });
-        setRecords(previous => previous.map(item => (item.id === updated.id ? updated : item)));
-        setStatus('Sənəd məlumatları yeniləndi.');
-        resetDocForm();
-      } else {
-        const result = await api('/api/admin/documents', { method: 'POST', body: data });
-        setRecords(previous => [result, ...previous]);
-        setStatus('Sənəd kataloqa əlavə edildi.');
-        form.reset();
-        resetDocForm();
+    await runAction(
+      editingDoc ? 'Dəyişikliklər saxlanılır...' : 'Sənəd yüklənir...',
+      'Kataloq yenilənir',
+      async () => {
+        if (editingDoc) {
+          const updated = await api(`/api/admin/documents/${encodeURIComponent(editingDoc.id)}`, { method: 'PUT', body: data });
+          setRecords(previous => previous.map(item => (item.id === updated.id ? updated : item)));
+          setStatus('Sənəd məlumatları yeniləndi.');
+          resetDocForm();
+        } else {
+          const result = await api('/api/admin/documents', { method: 'POST', body: data });
+          setRecords(previous => [result, ...previous]);
+          setStatus('Sənəd kataloqa əlavə edildi.');
+          form.reset();
+          resetDocForm();
+        }
       }
-    } catch (error) {
-      setStatus(error.message);
-    } finally {
-      setBusy(false);
-    }
+    );
   }
 
   async function deleteDocument(id) {
     if (!window.confirm('Bu sənədi kataloqdan silmək istəyirsiniz?')) return;
-    setBusy(true);
-    setStatus('');
-    try {
+    await runAction('Sənəd silinir...', 'Kataloq yenilənir', async () => {
       await api(`/api/admin/documents/${encodeURIComponent(id)}`, { method: 'DELETE' });
       setRecords(previous => previous.filter(item => item.id !== id));
       if (editingDoc?.id === id) resetDocForm();
       setStatus('Sənəd silindi.');
-    } catch (error) {
-      setStatus(error.message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   async function submitInstitution(event) {
     event.preventDefault();
     const form = event.currentTarget;
     const name = new FormData(form).get('name');
-    setBusy(true);
-    setStatus('');
-    try {
+    await runAction('Qurum əlavə edilir...', 'Siyahı yenilənir', async () => {
       const created = await api('/api/admin/institutions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -331,26 +337,16 @@ export function Admin() {
       setInstitutions(previous => [...previous, created].sort((a, b) => a.name.localeCompare(b.name, 'az')));
       setStatus('Qurum əlavə edildi.');
       form.reset();
-    } catch (error) {
-      setStatus(error.message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   async function deleteInstitution(id) {
     if (!window.confirm('Bu qurumu silmək istəyirsiniz?')) return;
-    setBusy(true);
-    setStatus('');
-    try {
+    await runAction('Qurum silinir...', 'Siyahı yenilənir', async () => {
       await api(`/api/admin/institutions/${encodeURIComponent(id)}`, { method: 'DELETE' });
       setInstitutions(previous => previous.filter(item => item.id !== id));
       setStatus('Qurum silindi.');
-    } catch (error) {
-      setStatus(error.message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   async function submitUser(event) {
@@ -358,39 +354,35 @@ export function Admin() {
     const form = event.currentTarget;
     const payload = Object.fromEntries(new FormData(form));
     if (editingUser && !payload.password) delete payload.password;
-    setBusy(true);
-    setStatus('');
-    try {
-      if (editingUser) {
-        const updated = await api(`/api/admin/users/${encodeURIComponent(editingUser.id)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        setUsers(previous => previous.map(item => (item.id === updated.id ? updated : item)));
-        setEditingUser(null);
-        setStatus('Redaktor məlumatları yeniləndi.');
-      } else {
-        const created = await api('/api/admin/users', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        setUsers(previous => [created, ...previous]);
-        setStatus('Redaktor istifadəçi yaradıldı.');
-        form.reset();
+    await runAction(
+      editingUser ? 'Redaktor yenilənir...' : 'Redaktor yaradılır...',
+      'İstifadəçilər yenilənir',
+      async () => {
+        if (editingUser) {
+          const updated = await api(`/api/admin/users/${encodeURIComponent(editingUser.id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          setUsers(previous => previous.map(item => (item.id === updated.id ? updated : item)));
+          setEditingUser(null);
+          setStatus('Redaktor məlumatları yeniləndi.');
+        } else {
+          const created = await api('/api/admin/users', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          setUsers(previous => [created, ...previous]);
+          setStatus('Redaktor istifadəçi yaradıldı.');
+          form.reset();
+        }
       }
-    } catch (error) {
-      setStatus(error.message);
-    } finally {
-      setBusy(false);
-    }
+    );
   }
 
   async function updateUser(id, patch, message) {
-    setBusy(true);
-    setStatus('');
-    try {
+    await runAction('Redaktor yenilənir...', 'Məlumatlar yadda saxlanılır', async () => {
       const updated = await api(`/api/admin/users/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -399,36 +391,24 @@ export function Admin() {
       setUsers(previous => previous.map(item => (item.id === id ? updated : item)));
       if (editingUser?.id === id) setEditingUser(updated);
       setStatus(message);
-    } catch (error) {
-      setStatus(error.message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   async function deleteUser(id) {
     if (!window.confirm('Bu redaktor istifadəçini silmək istəyirsiniz?')) return;
-    setBusy(true);
-    setStatus('');
-    try {
+    await runAction('İstifadəçi silinir...', 'Siyahı yenilənir', async () => {
       await api(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
       setUsers(previous => previous.filter(item => item.id !== id));
       if (editingUser?.id === id) setEditingUser(null);
       setStatus('İstifadəçi silindi.');
-    } catch (error) {
-      setStatus(error.message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   async function submitAnnouncement(event) {
     event.preventDefault();
     const form = event.currentTarget;
     const payload = Object.fromEntries(new FormData(form));
-    setBusy(true);
-    setStatus('');
-    try {
+    await runAction('Yayımlanır...', 'Elanlar yenilənir', async () => {
       const created = await api('/api/admin/announcements', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -437,26 +417,16 @@ export function Admin() {
       setAnnouncements(previous => [created, ...previous]);
       setStatus(created.kind === 'news' ? 'Xəbər əlavə edildi.' : 'Bildiriş əlavə edildi.');
       form.reset();
-    } catch (error) {
-      setStatus(error.message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   async function deleteAnnouncement(id) {
     if (!window.confirm('Bu qeydi silmək istəyirsiniz?')) return;
-    setBusy(true);
-    setStatus('');
-    try {
+    await runAction('Qeyd silinir...', 'Elanlar yenilənir', async () => {
       await api(`/api/admin/announcements/${encodeURIComponent(id)}`, { method: 'DELETE' });
       setAnnouncements(previous => previous.filter(item => item.id !== id));
       setStatus('Qeyd silindi.');
-    } catch (error) {
-      setStatus(error.message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   async function logout() {

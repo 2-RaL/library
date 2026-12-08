@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { fields, isFieldHiddenForKind, kinds } from '../shared/catalog.js';
+import { startLoading } from './loader.jsx';
 import { samples } from './samples.js';
 import './catalog.css';
 
@@ -96,6 +97,11 @@ export function Catalog() {
     }).then(data => setAnnouncements(data.items || [])).catch(() => {});
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    if (records !== null || failed) return;
+    return startLoading({ immediate: true, title: 'Səhifələr vərəqlənir...', subtitle: 'Nəşrlər yüklənir' });
+  }, [records, failed]);
 
   useEffect(() => {
     if (!menu) return;
