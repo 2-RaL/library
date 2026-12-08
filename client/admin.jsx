@@ -702,7 +702,7 @@ export function Admin() {
                           )}
                           <div>
                             <a href={'/api/file/' + encodeURIComponent(item.id) + '?view=1'} target="_blank" rel="noopener">{item.title}</a>
-                            <span>{[item.type, item.year, item.issn ? `ISSN ${item.issn}` : '', item.author, item.institution].filter(Boolean).join(' · ')}</span>
+                            <span>{[item.type, item.year, item.issn ? `ISSN ${item.issn}` : '', !isFieldHiddenForKind(item.type, 'author') ? item.author : '', item.institution].filter(Boolean).join(' · ')}</span>
                           </div>
                         </div>
                         <div className="inline-actions">
