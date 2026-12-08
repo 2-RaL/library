@@ -39,6 +39,7 @@ export function Admin() {
   const [docType, setDocType] = useState(kinds[0]);
   const [docValues, setDocValues] = useState(emptyDocValues);
   const [touchedFields, setTouchedFields] = useState({});
+  const [docLocked, setDocLocked] = useState(false);
   const [autoCover, setAutoCover] = useState(true);
   const [coverFile, setCoverFile] = useState(null);
   const [coverPreview, setCoverPreview] = useState('');
@@ -147,6 +148,7 @@ export function Admin() {
     setDocType(kinds[0]);
     setDocValues(emptyDocValues());
     setTouchedFields({});
+    setDocLocked(false);
     setAutoCover(true);
     setSelectedInstId('');
     setInstitutionText('');
@@ -166,6 +168,7 @@ export function Admin() {
     setDocType(item.type || kinds[0]);
     setDocValues(nextValues);
     setTouchedFields(touched);
+    setDocLocked(Boolean(item.locked));
     setAutoCover(false);
     setSelectedInstId(item.institutionId || '');
     setInstitutionText(item.institution || '');
@@ -284,6 +287,7 @@ export function Admin() {
     data.delete('cover');
     if (coverFile) data.set('cover', coverFile, coverFile.name);
     if (editingDoc && removeCover && !coverFile) data.set('removeCover', '1');
+    data.set('locked', docLocked ? '1' : '0');
     await runAction(
       editingDoc ? 'Dəyişikliklər saxlanılır...' : 'Sənəd yüklənir...',
       'Kataloq yenilənir',
@@ -639,6 +643,10 @@ export function Admin() {
                           </div>
                         ) : null}
                       </div>
+                      <label className="wide check-row">
+                        <input type="checkbox" checked={docLocked} onChange={event => setDocLocked(event.target.checked)} />
+                        <span>🔒 Baxılması və endirilməsi kilidli olsun (saytda görünsün, fayl bağlı qalsın)</span>
+                      </label>
                     </div>
                     <div className="inline-actions">
                       <button disabled={busy || coverBusy || (!isAdmin && !user?.institutionId)}>
@@ -661,8 +669,10 @@ export function Admin() {
                             <img className="doc-thumb" src={coverUrl(item)} alt="" loading="lazy" />
                           )}
                           <div>
-                            <a href={'/api/file/' + encodeURIComponent(item.id) + '?view=1'} target="_blank" rel="noopener">{item.title}</a>
-                            <span>{[item.type, item.year, item.issn ? `ISSN ${item.issn}` : '', !isFieldHiddenForKind(item.type, 'author') ? item.author : '', item.institution].filter(Boolean).join(' · ')}</span>
+                            <a href={(item.locked ? '/api/admin/file/' : '/api/file/') + encodeURIComponent(item.id) + '?view=1'} target="_blank" rel="noopener">
+                              {item.locked ? '🔒 ' : ''}{item.title}
+                            </a>
+                            <span>{[item.type, item.year, item.issn ? `ISSN ${item.issn}` : '', !isFieldHiddenForKind(item.type, 'author') ? item.author : '', item.institution, item.locked ? 'Kilidli' : ''].filter(Boolean).join(' · ')}</span>
                           </div>
                         </div>
                         <div className="inline-actions">

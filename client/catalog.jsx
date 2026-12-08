@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { fields, isFieldHiddenForKind, kinds } from '../shared/catalog.js';
+import { fields, isFieldHiddenForKind, kinds, lockedNotice } from '../shared/catalog.js';
 import { samples } from './samples.js';
 import './catalog.css';
 
@@ -42,9 +42,19 @@ function Details({ record, close }) {
         </div>
       )}
       <dl>{Object.entries(fields).filter(([key]) => !isFieldHiddenForKind(record.type, key)).map(([key, label]) => <div key={key}><dt>{label}</dt><dd className={record[key]?.trim() ? undefined : 'missing-field'}>{record[key]?.trim() || 'Qeyd edilməyib'}</dd></div>)}</dl>
-      <div className="detail-actions">{record.sample ? <><button className="solid" disabled>Bax</button><button className="outline" disabled>Yüklə</button></> :
-        <><a className="solid" href={file + '?view=1'} target="_blank" rel="noopener">Bax</a><a className="outline" href={file + '?download=1'}>Yüklə</a></>}</div>
+      <div className="detail-actions">
+        {record.sample ? (
+          <><button className="solid" disabled>Bax</button><button className="outline" disabled>Yüklə</button></>
+        ) : record.locked ? (
+          <><button type="button" className="solid" disabled>🔒 Bax</button><button type="button" className="outline" disabled>🔒 Yüklə</button></>
+        ) : (
+          <><a className="solid" href={file + '?view=1'} target="_blank" rel="noopener">Bax</a><a className="outline" href={file + '?download=1'}>Yüklə</a></>
+        )}
+      </div>
       {record.sample && <p className="detail-note">Nümunə qeydinə fayl əlavə edilməyib.</p>}
+      {record.locked && !record.sample && (
+        <p className="lock-notice" role="status">🔒 {lockedNotice(record.type)}</p>
+      )}
     </div>
   </dialog>;
 }
@@ -157,8 +167,9 @@ export function Catalog() {
                   {item.hasCover
                     ? <img className="cover-img" src={coverUrl(item)} alt="" loading="lazy" />
                     : <span className="book" style={{ '--book': ['#793c32', '#344e43', '#76532c', '#514159', '#4e4945'][index] }}>{['◇', '✦', '❖', '✧', '◈'][index]}</span>}
+                  {item.locked && <span className="lock-badge" title="Baxış və endirmə kilidlidir">🔒</span>}
                 </div>
-                <div className="card-body"><span className="type">{item.type}{item.year ? ` · ${item.year}` : ''}{item.sample ? ' · Nümunə' : ''}</span><h3>{item.title}</h3><p>{(!isFieldHiddenForKind(item.type, 'author') && item.author) || item.topic || item.institution}</p></div>
+                <div className="card-body"><span className="type">{item.type}{item.year ? ` · ${item.year}` : ''}{item.locked ? ' · 🔒' : ''}{item.sample ? ' · Nümunə' : ''}</span><h3>{item.title}</h3><p>{(!isFieldHiddenForKind(item.type, 'author') && item.author) || item.topic || item.institution}</p></div>
               </button>;
             })}</div>
           </div>

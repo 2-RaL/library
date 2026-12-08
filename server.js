@@ -2,7 +2,7 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { fields, isFieldHiddenForKind, kinds } from './shared/catalog.js';
+import { fields, isFieldHiddenForKind, kinds, lockedNotice } from './shared/catalog.js';
 import { openStorage } from './server/storage.js';
 import { configureAuth, hashPassword } from './server/auth.js';
 import { previewDocument, rasterTypes } from './server/preview.js';
@@ -123,6 +123,7 @@ async function parseDocumentPayload(req, authUser, storage, existingRecord = nul
     }
   }
   if (!existingRecord) record.createdBy = authUser.email;
+  record.locked = data.get('locked') === '1';
 
   let bytes = null;
   if (hasNewFile) {
@@ -370,11 +371,7 @@ app.get('/api/cover/:id', async (req, res) => {
   }).send(cover.bytes);
 });
 
-app.get('/api/file/:id', async (req, res) => {
-  const { id } = req.params;
-  const storage = await getStorage();
-  const entry = uuidPattern.test(id) ? await storage.get(id) : null;
-  if (!entry) return res.status(404).json({ error: 'Fayl tapılmadı.' });
+async function sendDocumentFile(req, res, entry) {
   const { record, bytes } = entry;
   const download = Object.hasOwn(req.query, 'download');
   const extension = record.filename.split('.').pop().toLowerCase();
@@ -390,6 +387,28 @@ app.get('/api/file/:id', async (req, res) => {
     'Content-Type': record.isPdf ? 'application/pdf' : imageType || 'application/octet-stream',
     'Content-Disposition': (inline ? 'inline' : 'attachment') + "; filename*=UTF-8''" + filename
   }).send(bytes);
+}
+
+app.get('/api/admin/file/:id', auth.requireAuth, async (req, res) => {
+  const { id } = req.params;
+  const storage = await getStorage();
+  const entry = uuidPattern.test(id) ? await storage.get(id) : null;
+  if (!entry) return res.status(404).json({ error: 'Fayl tapılmadı.' });
+  if (!belongsToInstitution(entry.record, req.authUser)) {
+    return res.status(403).json({ error: 'Bu fayla baxmaq icazəniz yoxdur.' });
+  }
+  return sendDocumentFile(req, res, entry);
+});
+
+app.get('/api/file/:id', async (req, res) => {
+  const { id } = req.params;
+  const storage = await getStorage();
+  const entry = uuidPattern.test(id) ? await storage.get(id) : null;
+  if (!entry) return res.status(404).json({ error: 'Fayl tapılmadı.' });
+  if (entry.record.locked) {
+    return res.status(403).json({ error: lockedNotice(entry.record.type) });
+  }
+  return sendDocumentFile(req, res, entry);
 });
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Səhifə tapılmadı.' }));

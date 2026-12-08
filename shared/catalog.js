@@ -8,3 +8,16 @@ export const hiddenFieldsByKind = {
   Jurnal: ['author', 'advisor', 'summary']
 };
 export const isFieldHiddenForKind = (kind, key) => Boolean(hiddenFieldsByKind[kind]?.includes(key));
+
+const genitiveKind = {
+  Kitab: 'Kitabın',
+  Tezis: 'Tezisin',
+  Jurnal: 'Jurnalın',
+  Məqalə: 'Məqalənin',
+  Digər: 'Sənədin'
+};
+
+export function lockedNotice(kind) {
+  const prefix = genitiveKind[kind] || 'Sənədin';
+  return `${prefix} endirilməsi və baxılması üçün qurum ilə əlaqə saxlamağınızı xahiş edirik.`;
+}
